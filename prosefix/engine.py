@@ -8,7 +8,7 @@ import os
 import shutil
 import signal
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from adjudicate import Annotation, Cache, Change, ReviewItem, Skipped, compose, derive_changes
@@ -183,13 +183,89 @@ class FileResult:
     skipped: list[Skipped] = field(default_factory=list)
 
 
+MAX_RUNS = 3          # a run's output almost always settles on the next run; 3 allows one more
+
+
+@dataclass
+class _Run:
+    """One stylefix-then-proofix run over a body: text_in -> middle -> final."""
+    text_in: str
+    middle: str
+    first: list[Change]
+    final: str
+    second: list[Change]
+    review: list[ReviewItem]
+    skipped: list[Skipped]
+
+
 def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
             replay: bool, parallel: int = 4, lt: LanguageToolRunner | None = None) -> FileResult:
+    """One file. prosefix runs again on its own output until a run changes nothing,
+    so `output` is settled: a run on it finds no changes and the same review items.
+    The review items are that last run's. If MAX_RUNS runs still change the text,
+    the last run is dropped and its input is the output."""
     if settings.off:
         return FileResult(label, "skipped", "prosefix: off", settings, text, text)
     m = FRONT.match(text)
     head = m.group(0) if m else ""
     body = text[len(head):]
+    runs = [_run_once(body, settings, endpoint, caches, replay, parallel, lt)]
+    while runs[-1].final != runs[-1].text_in and len(runs) < MAX_RUNS:
+        runs.append(_run_once(runs[-1].final, settings, endpoint, caches, replay, parallel, lt))
+    settled = runs[-1]
+    applied = runs if settled.final == settled.text_in else runs[:-1]
+    stages: list[tuple[str, list[Change]]] = []
+    n_first = n_second = 0
+    for r in applied:
+        for c in r.first:
+            n_first += 1
+            c.id = f"s{n_first}"
+        for c in r.second:
+            n_second += 1
+            c.id = f"p{n_second}"
+        stages += [(r.text_in, r.first), (r.middle, r.second)]
+    changes = compose_stages(body, stages)
+    shift = len(head)
+    for c in changes:
+        c.start += shift
+        c.end += shift
+    head_lines = head.count("\n")
+    review = [replace(i, line=i.line + head_lines) for i in settled.review]
+    review.sort(key=lambda i: i.line)             # stable: each pass's order kept within a line
+    if settings.note:                  # prosefix's own note is about the front matter: line 1
+        review.insert(0, ReviewItem(1, "note", settings.note, "settings", "prosefix"))
+    skipped = list(dict.fromkeys(k for r in runs for k in r.skipped))
+    output = head + settled.text_in
+    return FileResult(label, "changed" if output != text else "unchanged", None, settings,
+                      text, output, changes, review, skipped)
+
+
+def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> list[Change]:
+    """Changes against original for a chain of stages. Each stage is (text before it,
+    its changes); a stage's text is the previous stage's output. Ids must be set and
+    unique. A change merged with earlier ones depends on all it supersedes, directly
+    or through another, so dropping a change and its dependents still applies."""
+    changes: list[Change] = []
+    for text_k, stage in stages:
+        if not stage:
+            continue
+        if not changes:                    # nothing before: the stage's changes are against original
+            changes = list(stage)
+            continue
+        gone = {d for c in changes for d in c.depends_on}
+        changes = ([c for c in changes if c.id in gone]
+                   + compose(original, text_k, [c for c in changes if c.id not in gone], stage))
+    deps = {c.id: c.depends_on for c in changes}
+    for c in changes:
+        closed = list(c.depends_on)
+        for d in closed:                   # grows while it is walked
+            closed += [e for e in deps.get(d, ()) if e not in closed]
+        c.depends_on = tuple(closed)
+    return changes
+
+
+def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: bool,
+              parallel: int, lt: LanguageToolRunner | None) -> _Run:
     style_accept, proof_accept = user_accept()
     style_accept += list(settings.accept)
     proof_accept |= {w.lower() for w in settings.accept}
@@ -240,23 +316,7 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
                 second = _second_pass(middle, r3.text, [("proofix", c) for c in r2.changes]
                                       + [("stylefix", c) for c in r3.changes])
                 final = r3.text
-    for n, c in enumerate(first, 1):
-        c.id = f"s{n}"
-    for n, c in enumerate(second, 1):
-        c.id = f"p{n}"
-    changes = compose(body, middle, first, second)
-    shift = len(head)
-    for c in changes:
-        c.start += shift
-        c.end += shift
-    head_lines = head.count("\n")
-    review = [ReviewItem(i.line + head_lines, i.kind, i.message, i.check, i.pass_) for i in review]
-    review.sort(key=lambda i: i.line)             # stable: each pass's order kept within a line
-    if settings.note:                  # prosefix's own note is about the front matter: line 1
-        review.insert(0, ReviewItem(1, "note", settings.note, "settings", "prosefix"))
-    output = head + final
-    return FileResult(label, "changed" if output != text else "unchanged", None, settings,
-                      text, output, changes, review, skipped)
+    return _Run(body, middle, first, final, second, review, skipped)
 
 
 VARIETY_TIERS = frozenset({"variety", "ambiguous"})
