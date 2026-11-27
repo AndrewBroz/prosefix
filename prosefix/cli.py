@@ -305,7 +305,8 @@ def _decide() -> int:
             cache.save()
         except OSError as e:
             return error(f"cannot save decisions to {cache.path}: {e.strerror or e}")
-    return _print_json({"written": len(plan), "caches": [str(p) for p in caches]})
+    written = {(path, key) for path, key, *_ in plan}      # a key given twice is one entry
+    return _print_json({"written": len(written), "caches": [str(p) for p in caches]})
 
 
 _CONTEXT = 12
@@ -400,6 +401,14 @@ def _main(argv=None) -> int:
         parser.error("--key-stdin needs --check-endpoint --json or --setup --url ... --json")
     if args.thinking_switch and not (args.setup and args.url):
         parser.error("--thinking-switch needs --setup --url")
+    if args.decide:
+        # --decide uses no other option: one given is a mistake, not ignored
+        given = [a.option_strings[0] if a.option_strings else "PATH" for a in parser._actions
+                 if a.dest not in ("help", "version", "decide")
+                 and getattr(args, a.dest) not in (a.default, [])]      # paths: [] when none
+        if given:
+            parser.error(f"--decide takes no other options or paths, not {given[0]}")
+        return _decide()
     if args.setup and args.json != bool(args.url):
         parser.error("--setup --url needs --json, and --setup --json needs --url")
     if args.setup and args.json:
@@ -414,10 +423,6 @@ def _main(argv=None) -> int:
         preset = "none" if args.llm in ("none", "cached") else args.llm
         return check_endpoint("prosefix", preset=preset, url=args.url, model=args.model,
                               timeout=args.timeout)
-    if args.decide:
-        if args.paths or args.json or args.json_lines or args.diff or args.check:
-            parser.error("--decide takes no paths and no --json, --json-lines, --diff or --check")
-        return _decide()
     if args.doctor and args.json:
         return _print_json(config.doctor(args.llm, args.url, args.model, args.timeout))
     if args.doctor:

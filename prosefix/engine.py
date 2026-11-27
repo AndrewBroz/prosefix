@@ -8,6 +8,7 @@ import os
 import shutil
 import signal
 import threading
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -239,14 +240,19 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
     the answers applied so far in this process call: another answer applied
     later can change that question's key again. Only a question the answer
     raised is settled. `before` holds the question keys of the call's first
-    run, on the note as it was: a question among them was open already.
+    run: a question among them was open already.
 
     Returns whether the cache changed, so the file must be processed again."""
     note = str(path)
-    pending = [(k, e) for k, e in list(cache.data.items())
+    entries = cache.data.copy()            # other workers add entries meanwhile
+    pending = [(k, e) for k, e in entries.items()
                if e.get("pending") and e.get("path") == note and e.get("decided_by") == "user"]
+    if not pending:
+        # A moved answer is pending, so the last call moved none: the text is as
+        # it was then and nothing is left to settle. A big cache costs one pass.
+        return False
     unanswered = [q for q in result.review if q.options and q.start is not None
-                  and (cache.data.get(q.key) or {}).get("decided_by") != "user"]
+                  and (entries.get(q.key) or {}).get("decided_by") != "user"]
     moves = []
     for k, e in pending:
         if k in cache.looked_up:
@@ -254,7 +260,7 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
             used.append(e)
         elif e.get("word") and e.get("options"):
             match = [q for q in unanswered if result.output[q.start:q.end] == e["word"]
-                     and list(q.options) == e["options"]]
+                     and set(q.options) == set(e["options"])]
             if len(match) == 1:
                 moves.append((e, match[0]))
     settled = []
@@ -268,11 +274,12 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
     for q, options in settled:
         cache.put_user(q.key, "KEEP", result.output[q.start:q.end])
         cache.data[q.key].update(options=options, path=note)
-    targets = [q.key for _, q in moves]
+    targets = Counter(q.key for _, q in moves)
+    targets.update(q.key for q, _ in settled)
     moved = False
     for e, q in moves:
-        if targets.count(q.key) > 1 or q in [t for t, _ in settled]:    # two answers for one
-            continue                                                       # question: none moved
+        if targets[q.key] > 1:     # two answers for one question, or a question just settled
+            continue
         cache.put_user(q.key, e["choice"], e["word"])
         cache.data[q.key].update(options=e["options"], path=note, pending=True)
         del e["pending"]

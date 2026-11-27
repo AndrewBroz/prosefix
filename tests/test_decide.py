@@ -65,6 +65,9 @@ def test_decisions_go_to_the_cache_each_path_resolves_to(tmp_path, monkeypatch, 
     assert data["k2"]["choice"] == "KEEP" and "options" not in data["k2"]
     [k3] = json.loads(user_cache().read_text()).values()
     assert (k3["choice"], k3["decided_by"], k3["path"]) == ("licensed", "user", str(loose.resolve()))
+    code, out = decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(loose), "key": "k4", "choice": "a"}, {"path": str(loose), "key": "k4", "choice": "b"}]})
+    assert out["written"] == 1 and json.loads(user_cache().read_text())["k4"]["choice"] == "b"
 
 
 @pytest.mark.parametrize("doc", [
@@ -100,7 +103,11 @@ def test_settings_error_is_reported(tmp_path, monkeypatch, capsys):
     assert code == 2 and "cache" in out["error"]
 
 
-@pytest.mark.parametrize("extra", [["n.md"], ["--json"], ["--json-lines"], ["--diff"], ["--check"]])
+@pytest.mark.parametrize("extra", [["n.md"], ["--json"], ["--json-lines"], ["--diff"], ["--check"],
+                                   ["-o", "x.md"], ["--stdin-filename", "a.md"], ["--strict"],
+                                   ["--target", "uk"], ["--style", "chicago"], ["--only", "style"],
+                                   ["--skip", "typos"], ["--llm", "cached"], ["--setup"],
+                                   ["--check-endpoint"], ["--doctor"], ["-q"]])
 def test_decide_takes_no_paths_or_output_mode(extra, capsys):
     with pytest.raises(SystemExit) as e:
         main(["--decide", *extra])
