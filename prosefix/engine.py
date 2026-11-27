@@ -23,8 +23,11 @@ from .settings import FRONT, PROOF_TIERS, STYLE_TIERS, Settings
 
 
 class _Flushable:
-    """Written once, at the end of the run, and only if a decision was added:
-    preview modes and read-only projects never write an unchanged cache."""
+    """Written once, at the end of the run, and only if the data changed. A new
+    decision changes it. So does _carry_over or process, when they move, settle
+    or retire an answer from --decide; that happens in every output mode, --json,
+    --diff and --check included. Otherwise preview modes and read-only projects
+    never write the cache."""
 
     def _mark_clean(self):
         self._saved = copy.deepcopy(self.data)
@@ -44,7 +47,11 @@ class _Flushable:
 
 class SharedCache(_Flushable, Cache):
     """Also records every key the libraries look up, for _carry_over. Workers share
-    the set; set.add is atomic, so it needs no lock."""
+    the set; set.add is atomic, so it needs no lock.
+
+    The set covers every file of one invocation. A note with the same sentence
+    as an answered question in another note looks up its key, so _carry_over
+    treats that answer as used: it is retired, not moved."""
     _base = Cache
 
     def __init__(self, path):

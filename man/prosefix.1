@@ -773,6 +773,12 @@ and no answer of its own, and the note runs again until nothing moves, up to
 three times. An answer gets one chance to move: the next run of its note,
 normally the cached run right after
 .BR \-\-decide .
+That run writes the cache in every output mode,
+.BR \-\-json ,
+.B \-\-diff
+and
+.B \-\-check
+included.
 An
 applied answer can also raise a question about the word it put in (licence,
 once chosen over license); prosefix answers that question KEEP. Plain
@@ -943,8 +949,11 @@ Project settings; see SETTINGS.
 .TQ
 .I .prosefix/commas.json
 The decision caches, beside the settings file. They are written at the end of
-a run, and only when a new decision was made; a cache that cannot be saved is
-reported and does not change the exit status.
+a run, and only when a new decision was made or an answer from
+.B \-\-decide
+was carried over or used up (see
+.BR ANSWERS ).
+A cache that cannot be saved is reported and does not change the exit status.
 .B \-\-decide
 writes its answers to the first at once; see
 .BR ANSWERS .
