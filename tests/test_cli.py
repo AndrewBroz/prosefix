@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from adjudicate import Change, apply_changes
-from prosefix import jsonout
+from prosefix import __version__, jsonout
 from prosefix.cli import main
 
 DOC = 'The color of the program is "important" -- really.\n'
@@ -552,3 +552,45 @@ def test_stdin_not_utf8_is_an_error_result(monkeypatch, capsys):
     assert main(["-", "--json", "--llm", "none"]) == 2
     f = json.loads(capsys.readouterr().out)["files"][0]
     assert f["status"] == "error" and f["reason"].startswith("not UTF-8 text")
+
+
+def _lines(capsys):
+    return [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+
+
+def test_json_lines_one_line_per_file_then_summary(tmp_path, capsys):
+    paths = []
+    for name in "ab":
+        p = tmp_path / f"{name}.md"
+        p.write_text(DOC)
+        paths.append(str(p))
+    assert main([*paths, "--json-lines", "--llm", "none"]) == 0
+    *files, last = _lines(capsys)
+    assert len(files) == 2 and all(f["type"] == "file" for f in files)
+    assert sorted(f["path"] for f in files) == sorted(paths)
+    assert last["type"] == "summary" and last["schema"] == 1 and last["prosefix"] == __version__
+    assert all(Path(p).read_text() == DOC for p in paths)
+
+
+def test_json_lines_missing_path_is_an_error_line(note, tmp_path, capsys):
+    gone = str(tmp_path / "gone.md")
+    assert main([str(note), gone, "--json-lines", "--llm", "none"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    lines = [json.loads(x) for x in captured.out.splitlines()]
+    [err] = [x for x in lines if x.get("path") == gone]
+    assert list(err) == ["type", "path", "status", "reason", "settings"]
+    assert err["status"] == "error" and err["reason"] == "no such file"
+
+
+def test_json_lines_stdin(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(DOC.encode()), encoding="utf-8"))
+    assert main(["-", "--stdin-filename", "x.md", "--json-lines", "--llm", "none"]) == 0
+    f, last = _lines(capsys)
+    assert f["type"] == "file" and f["path"] == "x.md" and last["type"] == "summary"
+
+
+def test_json_lines_excludes_other_output_modes(note):
+    with pytest.raises(SystemExit) as e:
+        main([str(note), "--json-lines", "--diff"])
+    assert e.value.code == 2

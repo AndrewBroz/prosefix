@@ -11,7 +11,7 @@ import os
 import re
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,6 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--check", action="store_true",
                    help="write nothing; exit 1 if any file would change")
     m.add_argument("--json", action="store_true", help="print proposals as JSON (schema 1); write nothing")
+    m.add_argument("--json-lines", action="store_true",
+                   help="print one JSON object per file as each finishes, then a summary line; "
+                        "write nothing")
     p.add_argument("--strict", action="store_true", help="with --check, review items also fail")
     p.add_argument("--target", choices=["us", "uk"],
                    help="English variety (default: detected from each note's spelling; us if none)")
@@ -383,6 +386,8 @@ def _main(argv=None) -> int:
                     jobs.append(Job(str(f), f, f))
         elif p.is_file():
             jobs.append(Job(raw, p, p))
+        elif args.json_lines:               # reported in the file's own line
+            jobs.append(Job(raw, p, p, error="no such file"))
         else:
             _err(f"no such file: {raw}")
             failed = True
@@ -416,8 +421,9 @@ def _main(argv=None) -> int:
             msg = f"{type(e).__name__}: {e}"
             return engine.FileResult(job.label, "error", msg, settings, text, text)
 
+    machine = args.json or args.json_lines        # nothing but JSON on stdout, no summary on stderr
     first_run = False
-    if not (args.quiet or args.json or args.diff or args.check or args.output) and jobs \
+    if not (args.quiet or machine or args.diff or args.check or args.output) and jobs \
             and all(j.path is not None for j in jobs):
         first_run = not _user_cache_dir().exists()
 
@@ -425,7 +431,13 @@ def _main(argv=None) -> int:
     try:
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             try:
-                results = list(pool.map(run, jobs))
+                if args.json_lines:
+                    results = []
+                    for done in as_completed([pool.submit(run, j) for j in jobs]):
+                        results.append(done.result())
+                        print(jsonout.line(jsonout.file_entry(results[-1]), "file"), flush=True)
+                else:
+                    results = list(pool.map(run, jobs))
             except BaseException:     # Ctrl-C or a crash: files not yet started are not started
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
@@ -439,7 +451,7 @@ def _main(argv=None) -> int:
     for r in results:
         if r.status == "error":
             failed = True
-            if not args.json:
+            if not machine:
                 _err(f"{r.path}: {r.reason}")
 
     skipped: dict[str, Skipped] = {}
@@ -460,7 +472,7 @@ def _main(argv=None) -> int:
     missing = [s.fix.split()[-1] for s in skipped.values() if s.fix.startswith("brew install ")]
     missing.sort(key=lambda n: ("vale", "languagetool", "typos-cli").index(n)
                  if n in ("vale", "languagetool", "typos-cli") else 9)
-    if not (args.quiet or args.json):
+    if not (args.quiet or machine):
         if missing == ["typos-cli"]:
             _err("known-misspelling fixes need typos \u2014 brew install typos-cli")
         elif missing:
@@ -497,6 +509,9 @@ def _main(argv=None) -> int:
             failed = True
 
     n_changes = sum(len(r.changes) for r in changed)
+    if args.json_lines:
+        print(jsonout.line(jsonout.summary(ep, skipped_list), "summary"), flush=True)
+        return 0                              # a file's failure is in its line
     if args.json:
         json.dump(jsonout.document(results, ep, skipped_list), sys.stdout, ensure_ascii=False, indent=1)
         sys.stdout.write("\n")

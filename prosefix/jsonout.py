@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 from . import __version__
 
@@ -40,9 +41,17 @@ def file_entry(r) -> dict:
     return entry
 
 
-def document(results, endpoint, skipped) -> dict:
+def summary(endpoint, skipped) -> dict:
     ep = None if endpoint is None else {"url": endpoint.url, "model": endpoint.model,
                                         "source": endpoint.sources.get("url", "")}
     return {"schema": 1, "prosefix": __version__, "endpoint": ep,
-            "skipped": [{"what": s.what, "why": s.why, "fix": s.fix} for s in skipped],
-            "files": [file_entry(r) for r in results]}
+            "skipped": [{"what": s.what, "why": s.why, "fix": s.fix} for s in skipped]}
+
+
+def document(results, endpoint, skipped) -> dict:
+    return {**summary(endpoint, skipped), "files": [file_entry(r) for r in results]}
+
+
+def line(entry: dict, type_: str) -> str:
+    """One compact JSON line, "type" first. ASCII-only, so no character can split the line."""
+    return json.dumps({"type": type_, **entry}, separators=(",", ":"))

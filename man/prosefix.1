@@ -125,11 +125,16 @@ Write nothing. List the files that would change and exit 1 if there are any. Doe
 Print the proposals as one JSON document (schema 1, see
 .BR JSON )
 and write nothing.
+.TP
+.B \-\-json\-lines
+Print one JSON object per file as each finishes, then a summary line, and write nothing.
+The exit status is 0 even when a file has an error.
 .PP
 .BR \-\-diff ,
-.B \-\-check
-and
+.B \-\-check ,
 .B \-\-json
+and
+.B \-\-json\-lines
 exclude one another.
 .TP
 .B \-\-strict
