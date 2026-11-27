@@ -164,11 +164,13 @@ Use a real case for the first test: a `Settings(target="uk")` note where stylefi
 - [ ] **Carry-over test:** two questions in one sentence (one from stylefix, one from proofix, so that answering the first changes the second's key), both answered in one `--decide` batch with `word` and `options`; the `--json --llm cached` run applies both and reports neither. A second test: an answered question whose word appears in another open question elsewhere in the note is not carried over to it.
 - [ ] Commit.
 
-### Task 9: Pins, docs, version
+### Task 9: `explain`, pins, docs, version
 
-- [ ] Pin the new adjudicate, stylefix and proofix versions; `uv lock`.
-- [ ] README JSON section and man page: `--json-lines`, `--decide`, `--key-stdin`, the JSON forms, `input_sha256`, question fields, settled output, offsets (changes into the input, questions into `output`).
-- [ ] Version 0.3.0; full suite; commit; merge into `master` with `Merge <branch>: <summary>`.
+- [ ] Pins: `adjudicate>=0.3.5,<0.4`, `stylefix>=0.10.1,<0.11`, `proofix>=0.8.2,<0.9`; `uv lock`; commit `uv.lock` with them.
+- [ ] `explain` (contract 387a832): `ReviewItem.explain` passes through on question objects, right after `reason`, when it is non-empty. Test: a real question carries a non-empty `explain` (skip without the tools), and a unit test in `jsonout` with an item whose `explain` is empty leaves the field out.
+- [ ] README's JSON section and the man page describe: `--json-lines` (file lines, summary line, error lines, exit code); `input_sha256`; question fields (`start`, `end` as UTF-16 offsets into `output`, `options`, `suggestion`, `confidence`, `reason`, `explain`, `key`) and that other review items have none of them; change offsets into the input; settled `output` (prosefix runs again on its output, in every mode, and review items come from that run); `decided_by: "user"`; `--decide` input and output, `word`/`options` and the carry-over; `--doctor --json`, `--check-endpoint --json`, `--setup --url … --json`, `--key-stdin`, `--thinking-switch`, the saved key, timeout and thinking switch for the same URL, mode 0600.
+- [ ] Behaviour changes to state: without a model, a run with a cache asks instead of applying a rule's default (capitalised swaps, serial commas, numerals, abbreviations, quote punctuation); `--llm none` and `--no-cache` apply the defaults. Known limits: a proofix compound answer applies to every occurrence of that form; an answer whose edit loses to an overlapping stylefix edit is dropped without notice; an answer without `word` and `options` is not carried over.
+- [ ] Version 0.3.0 in `pyproject.toml`, `prosefix/__init__.py` and the man page `.TH`; full suite; commit.
 
 ### Task 10: Concurrent cache writers keep each other's answers (requested by the plugin session)
 
