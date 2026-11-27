@@ -220,10 +220,29 @@ prosefix).
 .B \-\-check\-endpoint
 Show the endpoint prosefix would use, where each setting came from, and test it.
 .TP
+.B \-\-key\-stdin
+Read the API key from the first line of standard input. Valid with
+.B \-\-check\-endpoint
+or
+.BR \-\-setup .
+.TP
+.B \-\-thinking\-switch
+With
+.BR "\-\-setup \-\-url" :
+the server honours enable_thinking.
+.TP
 .B \-\-doctor
 Show which of Vale, LanguageTool and typos were found (or are missing, with the
 command to install them), the endpoint check, and the settings file that
 applies to the current directory. Exit 0.
+.PP
+.B \-\-json
+with
+.BR \-\-doctor ,
+.B \-\-check\-endpoint
+or
+.B \-\-setup \-\-url
+prints one JSON object instead.
 .TP
 .B \-\-version
 Print the version and exit.

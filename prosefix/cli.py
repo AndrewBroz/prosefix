@@ -18,7 +18,7 @@ from pathlib import Path
 from adjudicate import ConfigError, Skipped, check_endpoint, resolve_endpoint, run_setup
 from stylefix import styleguides
 
-from . import __version__, engine, jsonout, tools
+from . import __version__, config, engine, jsonout, tools
 from .settings import PASSES, TIERS, Settings, SettingsError, find_project, resolve
 
 SKIP_DIRS = {".git", ".obsidian", "node_modules"}
@@ -79,6 +79,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--url", metavar="URL", help="OpenAI-compatible base URL; overrides every configured url")
     p.add_argument("--model", metavar="NAME", help="model name at the endpoint")
     p.add_argument("--timeout", type=float, metavar="SEC", help="seconds per model request")
+    p.add_argument("--key-stdin", action="store_true",
+                   help="read the API key from the first line of stdin (with --check-endpoint or --setup)")
+    p.add_argument("--thinking-switch", action="store_true",
+                   help="with --setup --url: the server honours enable_thinking")
     p.add_argument("--no-cache", action="store_true", help="neither read nor write the decision cache")
     p.add_argument("--require", metavar="TOOL,...",
                    help="fail (exit 2) if any of vale, languagetool, typos, model is missing")
@@ -232,6 +236,25 @@ def _doctor(args) -> int:
     return 0
 
 
+def _print_json(result: dict, code: int = 0) -> int:
+    json.dump(result, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return code
+
+
+def _check_endpoint_json(args) -> int:
+    key = config.read_key(sys.stdin) if args.key_stdin else None
+    try:
+        ep = config.endpoint_from_flags(args.llm, args.url, args.model, key, args.timeout)
+    except ConfigError as e:
+        return _print_json(config.failure(str(e)), 1)
+    if ep is None:
+        return _print_json(config.failure("no endpoint: nothing is configured and no local "
+                                          "Ollama with a model is running"), 1)
+    result = config.test_endpoint(ep)
+    return _print_json(result, 0 if result["ok"] else 1)
+
+
 _CONTEXT = 12
 
 
@@ -320,12 +343,18 @@ def _main(argv=None) -> int:
     _UMASK = _read_umask()
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.key_stdin and not (args.check_endpoint or args.setup):
+        parser.error("--key-stdin needs --check-endpoint or --setup")
     if args.setup:
         return run_setup("prosefix")
+    if args.check_endpoint and args.json:
+        return _check_endpoint_json(args)
     if args.check_endpoint:
         preset = "none" if args.llm in ("none", "cached") else args.llm
         return check_endpoint("prosefix", preset=preset, url=args.url, model=args.model,
                               timeout=args.timeout)
+    if args.doctor and args.json:
+        return _print_json(config.doctor(args.llm, args.url, args.model, args.timeout))
     if args.doctor:
         return _doctor(args)
     if not args.paths:
