@@ -118,13 +118,16 @@ After `--decide`, the plugin runs `prosefix --json-lines --llm cached PATH`. Tha
  "settings_file":null}
 ```
 
-`endpoint.error` is a message such as an `api_key_env` naming an unset variable. In that case `found` is false. The `fix` strings are Homebrew commands, because v1 supports macOS only.
+`endpoint.error` is a message such as an `api_key_env` naming an unset variable. In that case `found` is false. The `fix` strings are Homebrew commands, because v1 supports macOS only. When Homebrew is found, they use its full path (`/opt/homebrew/bin/brew install vale`), because a fresh install on Apple silicon isn't on Terminal's PATH yet.
 
 ### `prosefix --check-endpoint --json [--url URL] [--model NAME] [--key-stdin]`
 
 ```json
-{"ok":true,"url":"…","model":"…","models":["a","b"],"latency_ms":412,"error":null}
+{"ok":true,"url":"…","model":"…","models":["a","b"],
+ "model_info":[{"id":"a","created":1795000000},{"id":"b","created":null}],"latency_ms":412,"error":null}
 ```
+
+`model_info.created` is in Unix seconds, from the endpoint's `/models` (`created`, `created_at`, or Ollama's `modified_at`), or null. The plugin lists models newest first.
 
 With `--key-stdin`, the first line of stdin is the API key. It is never echoed and never written. The command exits 0 when `ok` is true and 1 otherwise.
 
