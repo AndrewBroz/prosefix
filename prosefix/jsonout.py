@@ -35,10 +35,24 @@ def file_entry(r) -> dict:
                          "before": c.before, "after": c.after, "reason": c.reason,
                          "decided_by": c.decided_by, "confidence": round(c.confidence, 3),
                          "depends_on": list(c.depends_on)} for c in r.changes]
-    entry["review"] = [{"pass": i.pass_, "line": i.line, "kind": i.kind, "check": i.check,
-                        "message": i.message} for i in r.review]
+    m = utf16_offsets(r.output)
+    entry["review"] = [_review_item(i, m) for i in r.review]
     entry["output"] = r.output
     return entry
+
+
+def _review_item(i, m: list[int]) -> dict:
+    """A review item with options is a question: it also gets its span in output
+    (m maps output's code points to UTF-16), its options and its cache key."""
+    out = {"pass": i.pass_, "line": i.line, "kind": i.kind, "check": i.check, "message": i.message}
+    if not i.options:
+        return out
+    if i.start is not None:
+        out["start"], out["end"] = m[i.start], m[i.end]
+    out.update(options=list(i.options), suggestion=i.suggestion,
+               confidence=None if i.confidence is None else round(i.confidence, 3),
+               reason=i.reason, key=i.key)
+    return out
 
 
 def summary(endpoint, skipped) -> dict:

@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -594,3 +595,66 @@ def test_json_lines_excludes_other_output_modes(note):
     with pytest.raises(SystemExit) as e:
         main([str(note), "--json-lines", "--diff"])
     assert e.value.code == 2
+
+
+# Questions: review items with options -----------------------------------------------------
+
+needs_vale = pytest.mark.skipif(not shutil.which("vale"), reason="needs vale (stylefix's ambiguous words)")
+QUESTION_NOTE = "---\ntitle: Gauges\n---\n\U0001F600 The meter is broken.\n"
+
+
+def _questions(entry):
+    return [i for i in entry["review"] if "options" in i]
+
+
+@needs_vale
+def test_json_question_offsets_point_into_output(tmp_path, capsys):
+    p = tmp_path / "n.md"
+    p.write_text(QUESTION_NOTE)
+    assert main([str(p), "--json", "--target", "uk", "--llm", "none"]) == 0
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    [q] = [q for q in _questions(f) if q["check"] == "ambiguous"]
+    units = f["output"].encode("utf-16-le")
+    assert units[2 * q["start"]:2 * q["end"]].decode("utf-16-le") == "meter"
+    assert set(q["options"]) == {"metre", "meter"} and q["suggestion"] is None
+    assert len(q["key"]) == 24 and int(q["key"], 16) >= 0
+    assert list(q)[:5] == ["pass", "line", "kind", "check", "message"]
+    assert all("key" not in i and "start" not in i for i in f["review"] if "options" not in i)
+
+    p.write_text(f["output"])
+    main([str(p), "--json", "--target", "uk", "--llm", "none"])
+    [again] = json.loads(capsys.readouterr().out)["files"]
+    assert again["status"] == "unchanged"
+    assert sorted(q["key"] for q in _questions(again)) == sorted(q["key"] for q in _questions(f))
+
+
+@needs_vale
+def test_json_plain_and_cached_runs_ask_the_same_questions(tmp_path, capsys):
+    p = tmp_path / "n.md"
+    p.write_text(QUESTION_NOTE)
+    keys = []
+    for llm in ([], ["--llm", "cached"]):
+        main([str(p), "--json", "--target", "uk", *llm])
+        [f] = json.loads(capsys.readouterr().out)["files"]
+        keys.append(sorted(q["key"] for q in _questions(f)))
+    assert keys[0] and keys[0] == keys[1]
+
+
+@needs_vale
+def test_users_answer_is_labelled_user(tmp_path, capsys):
+    from adjudicate import Cache
+    (tmp_path / "prosefix.toml").write_text("")         # the project cache: .prosefix/cache.json
+    p = tmp_path / "n.md"
+    p.write_text(QUESTION_NOTE)
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    [q] = [q for q in _questions(f) if q["check"] == "ambiguous"]
+    cache = Cache(tmp_path / ".prosefix" / "cache.json")
+    cache.put_user(q["key"], "metre")
+    cache.save()
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    assert "The metre is broken." in f["output"]
+    [c] = [c for c in f["changes"] if c["after"] == "metre"]
+    assert (c["decided_by"], c["reason"]) == ("user", "your answer")
+    assert q["key"] not in [x["key"] for x in _questions(f)]

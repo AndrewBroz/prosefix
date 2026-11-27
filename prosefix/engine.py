@@ -202,8 +202,8 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
             replay: bool, parallel: int = 4, lt: LanguageToolRunner | None = None) -> FileResult:
     """One file. prosefix runs again on its own output until a run changes nothing,
     so `output` is settled: a run on it finds no changes and the same review items.
-    The review items are that last run's. If MAX_RUNS runs still change the text,
-    the last run is dropped and its input is the output."""
+    The review items are that last run's, with offsets into output. If MAX_RUNS runs
+    still change the text, the last run is dropped and its input is the output."""
     if settings.off:
         return FileResult(label, "skipped", "prosefix: off", settings, text, text)
     m = FRONT.match(text)
@@ -229,8 +229,12 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
     for c in changes:
         c.start += shift
         c.end += shift
+        if c.decided_by == "cache" and c.reason == "your answer":     # how the libraries mark a user's answer
+            c.decided_by = "user"
     head_lines = head.count("\n")
-    review = [replace(i, line=i.line + head_lines) for i in settled.review]
+    review = [replace(i, line=i.line + head_lines) if i.start is None else
+              replace(i, line=i.line + head_lines, start=i.start + shift, end=i.end + shift)
+              for i in settled.review]
     review.sort(key=lambda i: i.line)             # stable: each pass's order kept within a line
     if settings.note:                  # prosefix's own note is about the front matter: line 1
         review.insert(0, ReviewItem(1, "note", settings.note, "settings", "prosefix"))
@@ -301,7 +305,8 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
             lt.lost(server, e)                 # the server died mid-run: this file again, by command line
             r2 = proof.fix(middle, proof_opts, endpoint, caches.cache, caches.commas)
         final, second = r2.text, r2.changes
-        review += r2.review
+        # proofix's offsets are into middle: they hold for the body only if stylefix changed nothing
+        review += r2.review if middle == body else [_unplaced(i) for i in r2.review]
         skipped += r2.skipped
         if final != middle and "style" in settings.only:
             # proofix's output is styled again (hygiene can decode "&mdash;" into a dash
@@ -310,13 +315,18 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
             r3 = style.fix(final, style_opts, endpoint, caches.cache)
             if r3.text != final:
                 seen = {(i.kind, i.message, i.check) for i in review}
-                review += [i for i in _style_review(r3.review, settings)
+                review += [_unplaced(i) for i in _style_review(r3.review, settings)
                            if (i.kind, i.message, i.check) not in seen]
                 skipped += [k for k in r3.skipped if k not in skipped]
                 second = _second_pass(middle, r3.text, [("proofix", c) for c in r2.changes]
                                       + [("stylefix", c) for c in r3.changes])
                 final = r3.text
     return _Run(body, middle, first, final, second, review, skipped)
+
+
+def _unplaced(item: ReviewItem) -> ReviewItem:
+    """The item without offsets: they point into a text other than the run's body."""
+    return replace(item, start=None, end=None)
 
 
 VARIETY_TIERS = frozenset({"variety", "ambiguous"})
