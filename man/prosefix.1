@@ -766,7 +766,11 @@ moves to the one open question in the same note with the same
 .B word
 and
 .B options
-and no answer of its own, and the note runs again until nothing moves. An
+and no answer of its own, and the note runs again until nothing moves, up to
+three times. An answer gets one chance to move: the next run of its note,
+normally the cached run right after
+.BR \-\-decide .
+An
 applied answer can also raise a question about the word it put in (licence,
 once chosen over license); prosefix answers that question KEEP. Plain
 standard input without

@@ -192,6 +192,9 @@ class FileResult:
 
 
 MAX_RUNS = 3          # a run's output almost always settles on the next run; 3 allows one more
+# Each carry-over repeat is a full run of the note. A live model can change the
+# text between repeats, so answers could keep moving; this stops it.
+MAX_CARRIES = 3
 
 
 @dataclass
@@ -211,15 +214,24 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
             path: Path | None = None) -> FileResult:
     """One file. `path` is the note's resolved path, which --decide stores with each
     answer. With it, answers whose keys changed are carried over (see _carry_over)
-    and the file is processed again until none is."""
+    and the file is processed again until none is, at most MAX_CARRIES times.
+    Then no answer for the note is pending: an answer gets one chance, so a
+    stale one never answers a question the user did not."""
+    carry = path is not None and isinstance(caches.cache, SharedCache)
     used: list[dict] = []          # this call's applied answers, kept across its runs
     before: set[str] | None = None
-    while True:
+    for carries in range(MAX_CARRIES + 1):
         result, asked = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
         before = asked if before is None else before
-        if not (path and isinstance(caches.cache, SharedCache)
+        if not (carry and carries < MAX_CARRIES
                 and _carry_over(result, path, caches.cache, used, before)):
-            return result
+            break
+    if carry:
+        note = str(path)
+        for e in caches.cache.data.copy().values():     # other workers add entries meanwhile
+            if e.get("pending") and e.get("path") == note:
+                del e["pending"]
+    return result
 
 
 def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[dict],

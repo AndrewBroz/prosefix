@@ -518,3 +518,14 @@ def test_one_run_composes_as_before():
     second = [Change(4, 5, "2", "II", id="p1"), Change(6, 11, "three", "3", id="p2")]
     assert engine.compose_stages("One two three.", [("One two three.", first),
                                                     ("One 2 three.", second)]) == want
+
+
+def test_carry_over_stops_after_max_carries(tmp_path, monkeypatch):
+    s = Settings(target="uk", only=("style",), cache=tmp_path / "cache.json")
+    caches = engine.caches_for(s, "use")
+    caches.cache.data["k"] = {"choice": "a", "decided_by": "user", "path": str(tmp_path / "n.md"),
+                              "pending": True}
+    calls = []
+    monkeypatch.setattr(engine, "_carry_over", lambda *a: calls.append(1) or True)
+    engine.process("n.md", "Text.\n", s, None, caches, False, path=tmp_path / "n.md")
+    assert len(calls) == engine.MAX_CARRIES and "pending" not in caches.cache.data["k"]
