@@ -29,15 +29,20 @@ def _preset(llm: str) -> str:
     return "none" if llm in ("none", "cached") else llm
 
 
-def _saved_key(url: str) -> str:
-    """The api_key in prosefix's config file when that file's url is `url`, else ""."""
+def normalize_url(url: str) -> str:
+    return url.rstrip("/").removesuffix("/chat/completions").rstrip("/")
+
+
+def saved_for(url: str) -> dict:
+    """The api_key, timeout and thinking_switch in prosefix's config file when that file's
+    url is `url`, else {}. This lets a change of model keep the rest of the endpoint."""
     try:
         saved = read_config(config_path())
     except ConfigError:
-        return ""
+        return {}
     if "url" not in saved or saved["url"][0].rstrip("/") != url.rstrip("/"):
-        return ""
-    return saved.get("api_key", ("",))[0]
+        return {}
+    return {k: saved[k][0] for k in ("api_key", "timeout", "thinking_switch") if k in saved}
 
 
 def endpoint_from_flags(llm: str, url, model, key, timeout, thinking_switch=False) -> Endpoint | None:
@@ -48,9 +53,11 @@ def endpoint_from_flags(llm: str, url, model, key, timeout, thinking_switch=Fals
                                 timeout=timeout)
     if timeout is not None and timeout <= 0:
         raise ConfigError(f"--timeout must be a positive number of seconds, not {timeout!r}")
-    url = url.rstrip("/").removesuffix("/chat/completions").rstrip("/")
-    ep = Endpoint(url, model or "", key or _saved_key(url), timeout=timeout or DEFAULT_TIMEOUT,
-                  thinking_switch=thinking_switch)
+    url = normalize_url(url)
+    saved = saved_for(url)
+    ep = Endpoint(url, model or "", key or saved.get("api_key", ""),
+                  timeout=timeout or saved.get("timeout", DEFAULT_TIMEOUT),
+                  thinking_switch=thinking_switch or saved.get("thinking_switch", False))
     if not ep.model:
         models = list_models(ep) or []
         if not models:
@@ -122,7 +129,10 @@ def setup(url, model, key, thinking_switch, timeout) -> dict:
     values = {"url": ep.url, "model": ep.model}
     if ep.key:
         values["api_key"] = ep.key
-    if thinking_switch:
+    saved = saved_for(ep.url)
+    if "timeout" in saved:                  # --timeout is for the test only
+        values["timeout"] = saved["timeout"]
+    if ep.thinking_switch:
         values["thinking_switch"] = True
     path, out = config_path(), io.StringIO()
     # The input answers save_config's "Replace?" question about an existing [llm] table.

@@ -343,8 +343,10 @@ def _main(argv=None) -> int:
     _UMASK = _read_umask()
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.key_stdin and not (args.check_endpoint or args.setup):
-        parser.error("--key-stdin needs --check-endpoint or --setup")
+    if args.key_stdin and not (args.json and (args.check_endpoint or (args.setup and args.url))):
+        parser.error("--key-stdin needs --check-endpoint --json or --setup --url ... --json")
+    if args.thinking_switch and not (args.setup and args.url):
+        parser.error("--thinking-switch needs --setup --url")
     if args.setup and args.json != bool(args.url):
         parser.error("--setup --url needs --json, and --setup --json needs --url")
     if args.setup and args.json:

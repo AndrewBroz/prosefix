@@ -26,7 +26,8 @@ class Server:
         if req.full_url.endswith("/models"):
             return io.BytesIO(json.dumps({"data": [{"id": m} for m in self.models]}).encode())
         if not self.chat_ok:
-            raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, io.BytesIO(b"it broke"))
+            raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, io.BytesIO(
+                b"bad key " + (req.get_header("Authorization") or "").encode()))
         reply = {"choices": [{"message": {"content": '{"ok": true}'}}]}
         return io.BytesIO(json.dumps(reply).encode())
 
@@ -152,10 +153,27 @@ def test_saved_key_is_kept_for_the_same_url_only(capsys, monkeypatch, isolated_l
     assert server.auth() == {"Bearer none"}
 
 
-def test_key_stdin_needs_check_endpoint_or_setup(capsys, monkeypatch):
+@pytest.mark.parametrize("argv", [["--doctor", "--key-stdin"],
+                                  ["--check-endpoint", "--key-stdin"],
+                                  ["--setup", "--key-stdin"],
+                                  ["--setup", "--url", URL, "--key-stdin"],
+                                  ["--thinking-switch"],
+                                  ["--check-endpoint", "--json", "--thinking-switch"],
+                                  ["--setup", "--thinking-switch"]])
+def test_key_stdin_and_thinking_switch_usage_errors(capsys, monkeypatch, argv):
     with pytest.raises(SystemExit) as e:
-        run(capsys, monkeypatch, ["--doctor", "--key-stdin"])
+        run(capsys, monkeypatch, argv)
     assert e.value.code == 2
+
+
+def test_an_error_body_that_echoes_the_key_is_hidden(capsys, monkeypatch):
+    Server(monkeypatch, chat_ok=False)
+    code, out, err = run(capsys, monkeypatch,
+                         ["--check-endpoint", "--json", "--url", URL, "--key-stdin"],
+                         stdin="sk-secret-123\n")
+    doc = json.loads(out)
+    assert code == 1 and "bad key Bearer (hidden)" in doc["error"]
+    assert "sk-secret-123" not in out + err
 
 
 SETUP = ["--setup", "--json", "--url", URL, "--key-stdin"]
@@ -218,3 +236,26 @@ def test_setup_usage_errors(capsys, monkeypatch, argv):
     with pytest.raises(SystemExit) as e:
         run(capsys, monkeypatch, argv)
     assert e.value.code == 2
+
+
+def test_setup_for_a_different_url_writes_no_key(capsys, monkeypatch, isolated_llm_config):
+    Server(monkeypatch)
+    path = write_config(isolated_llm_config, f'[llm]\nurl = "{URL}"\nmodel = "m1"\napi_key = "saved"\n'
+                                             'timeout = 5\nthinking_switch = true\n')
+    code, _, _ = run(capsys, monkeypatch, ["--setup", "--json", "--url", "http://other.test/v1"])
+    assert code == 0
+    assert tomllib.loads(path.read_text())["llm"] == {"url": "http://other.test/v1", "model": "m1"}
+
+
+def test_setup_for_the_same_url_keeps_timeout_and_thinking_switch(
+        capsys, monkeypatch, isolated_llm_config):
+    server = Server(monkeypatch)
+    path = write_config(isolated_llm_config, f'[llm]\nurl = "{URL}"\nmodel = "m1"\napi_key = "saved"\n'
+                                             'timeout = 5\nthinking_switch = true\n')
+    code, _, _ = run(capsys, monkeypatch,
+                     ["--setup", "--json", "--url", URL, "--model", "m2", "--timeout", "9"])
+    assert code == 0
+    assert tomllib.loads(path.read_text())["llm"] == {
+        "url": URL, "model": "m2", "api_key": "saved", "timeout": 5, "thinking_switch": True}
+    body = json.loads(server.requests[-1].data)
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
