@@ -191,3 +191,20 @@ def test_keep_answer_settles_nothing_else(tmp_path, monkeypatch, capsys):
     f = run_json(p, capsys)
     # proofix may now ask its own question on the first span; stylefix asks only the second
     assert [q["key"] for q in questions(f) if q["pass"] == "stylefix"] == [second["key"]]
+
+
+@needs_vale
+def test_question_open_before_the_answer_is_not_settled(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("We need a license here.\n\nThe licence is old.\n")
+    f = run_json(p, capsys)
+    [answered] = [q for q in questions(f) if word(f, q) == "license"]
+    [other] = [q for q in questions(f) if word(f, q) == "licence"]
+    assert decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(p), "key": answered["key"], "choice": "licence", "word": "license",
+         "options": answered["options"]}]})[0] == 0
+    f = run_json(p, capsys)
+    assert f["output"] == "We need a licence here.\n\nThe licence is old.\n"
+    assert asked_on(f, "licence") == []                  # raised by the answer: settled
+    assert [q["key"] for q in questions(f) if word(f, q) == "licence"] == [other["key"]]

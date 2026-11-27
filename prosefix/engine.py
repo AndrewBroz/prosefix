@@ -212,14 +212,17 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
     answer. With it, answers whose keys changed are carried over (see _carry_over)
     and the file is processed again until none is."""
     used: list[dict] = []          # this call's applied answers, kept across its runs
+    before: set[str] | None = None
     while True:
-        result = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
+        result, asked = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
+        before = asked if before is None else before
         if not (path and isinstance(caches.cache, SharedCache)
-                and _carry_over(result, path, caches.cache, used)):
+                and _carry_over(result, path, caches.cache, used, before)):
             return result
 
 
-def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[dict]) -> bool:
+def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[dict],
+                before: set[str]) -> bool:
     """Moves an unused answer to the open question it most likely answers, and
     settles the question an applied answer leaves behind.
 
@@ -234,7 +237,9 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
     (UK "licence", options license/licence). That question is answered KEEP,
     so later runs, whose keys differ again, do not ask it either. `used` holds
     the answers applied so far in this process call: another answer applied
-    later can change that question's key again.
+    later can change that question's key again. Only a question the answer
+    raised is settled. `before` holds the question keys of the call's first
+    run, on the note as it was: a question among them was open already.
 
     Returns whether the cache changed, so the file must be processed again."""
     note = str(path)
@@ -259,7 +264,7 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
         if e["choice"] in options and e["choice"].lower() != e.get("word", "").lower():
             settled += [(q, options) for q in unanswered
                         if result.output[q.start:q.end].lower() == e["choice"].lower()
-                        and set(q.options) == set(options)]
+                        and set(q.options) == set(options) and q.key not in before]
     for q, options in settled:
         cache.put_user(q.key, "KEEP", result.output[q.start:q.end])
         cache.data[q.key].update(options=options, path=note)
@@ -276,13 +281,16 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
 
 
 def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
-             replay: bool, parallel: int, lt: LanguageToolRunner | None) -> FileResult:
-    """One file. prosefix runs again on its own output until a run changes nothing,
+             replay: bool, parallel: int,
+             lt: LanguageToolRunner | None) -> tuple[FileResult, set[str]]:
+    """One file, and the keys of the questions its first run asked.
+
+    prosefix runs again on its own output until a run changes nothing,
     so `output` is settled: a run on it finds no changes and the same review items.
     The review items are that last run's, with offsets into output. If MAX_RUNS runs
     still change the text, the last run is dropped and its input is the output."""
     if settings.off:
-        return FileResult(label, "skipped", "prosefix: off", settings, text, text)
+        return FileResult(label, "skipped", "prosefix: off", settings, text, text), set()
     m = FRONT.match(text)
     head = m.group(0) if m else ""
     body = text[len(head):]
@@ -318,8 +326,9 @@ def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches
         review.insert(0, ReviewItem(1, "note", settings.note, "settings", "prosefix"))
     skipped = list(dict.fromkeys(k for r in runs for k in r.skipped))
     output = head + settled.text_in
-    return FileResult(label, "changed" if output != text else "unchanged", None, settings,
-                      text, output, changes, review, skipped)
+    return (FileResult(label, "changed" if output != text else "unchanged", None, settings,
+                       text, output, changes, review, skipped),
+            {i.key for i in runs[0].review if i.options})
 
 
 def _one_question_each(review: list[ReviewItem]) -> list[ReviewItem]:
