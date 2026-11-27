@@ -166,7 +166,7 @@ The tiers are `variety`, `guide`, `ambiguous`, `numbers`, `serial-comma`, `abbre
 - `explain`: a sentence or two on the rule, for the person answering, when the question has one;
 - `key`: what `--decide` takes.
 
-**One line per file.** `prosefix --json-lines` writes nothing to the notes either. It prints one line per file, `"type": "file"` followed by the file's entry, as each file finishes, in any order. Then it prints one `"type": "summary"` line with `schema`, `prosefix`, `endpoint` and `skipped`. Each line is compact JSON in ASCII. A file that fails, including a path that does not exist, gets a line with `"status": "error"`, and the exit status stays 0.
+**One line per file.** `prosefix --json-lines` writes nothing to the notes either. It prints one line per file, `"type": "file"` followed by the file's entry, as each file finishes, in any order. Then it prints one `"type": "summary"` line with `schema`, `prosefix`, `endpoint` and `skipped`. Each line is compact JSON in ASCII. A file that fails, including a path that does not exist, gets a line with `"status": "error"`, and the exit status stays 0. A `--report` file that cannot be written makes it 2.
 
 **Answers.** `prosefix --decide` reads answers as JSON on stdin and stores each in the cache that its note's path uses:
 

@@ -536,10 +536,10 @@ def _main(argv=None) -> int:
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             try:
                 if args.json_lines:
-                    results = []
-                    for done in as_completed([pool.submit(run, j) for j in jobs]):
-                        results.append(done.result())
-                        print(jsonout.line(jsonout.file_entry(results[-1]), "file"), flush=True)
+                    futures = [pool.submit(run, j) for j in jobs]
+                    for done in as_completed(futures):
+                        print(jsonout.line(jsonout.file_entry(done.result()), "file"), flush=True)
+                    results = [f.result() for f in futures]     # back in job order, for --report
                 else:
                     results = list(pool.map(run, jobs))
             except BaseException:     # Ctrl-C or a crash: files not yet started are not started
@@ -596,6 +596,7 @@ def _main(argv=None) -> int:
                 print(line, file=sys.stderr)
             for i in _shown_review(r):
                 print(_review_line(r.path, i), file=sys.stderr)
+    report_failed = False
     if args.report:
         try:
             with open(args.report, "w", encoding="utf-8") as fh:
@@ -610,12 +611,12 @@ def _main(argv=None) -> int:
                     fh.write("\n")
         except OSError as e:
             _err(f"{args.report}: cannot write report: {e.strerror or e}")
-            failed = True
+            failed = report_failed = True
 
     n_changes = sum(len(r.changes) for r in changed)
     if args.json_lines:
         print(jsonout.line(jsonout.summary(ep, skipped_list), "summary"), flush=True)
-        return 0                              # a file's failure is in its line
+        return 2 if report_failed else 0      # a file's failure is in its line
     if args.json:
         json.dump(jsonout.document(results, ep, skipped_list), sys.stdout, ensure_ascii=False, indent=1)
         sys.stdout.write("\n")

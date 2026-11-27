@@ -717,6 +717,9 @@ exist (reason "no such file"), gets a line with status
 .BR error .
 The exit status is then still 0; a usage or configuration error exits 2
 before any line is printed.
+A
+.B \-\-report
+file that cannot be written also makes it 2.
 .SH ANSWERS
 .B \-\-decide
 reads answers as JSON on standard input:

@@ -591,6 +591,38 @@ def test_json_lines_stdin(monkeypatch, capsys):
     assert f["type"] == "file" and f["path"] == "x.md" and last["type"] == "summary"
 
 
+def test_json_lines_report_keeps_the_order_of_the_paths(tmp_path, capsys, monkeypatch):
+    import threading
+    from prosefix import engine
+    process, b_done = engine.process, threading.Event()
+
+    def b_first(label, *a, **kw):                  # a finishes only after b
+        if label.endswith("a.md"):
+            b_done.wait(5)
+        result = process(label, *a, **kw)
+        if label.endswith("b.md"):
+            b_done.set()
+        return result
+
+    monkeypatch.setattr(engine, "process", b_first)
+    paths = []
+    for name in "ab":
+        (tmp_path / f"{name}.md").write_text(DOC)
+        paths.append(str(tmp_path / f"{name}.md"))
+    report = tmp_path / "r.md"
+    assert main([*paths, "--json-lines", "--llm", "none", "-j", "2", "--report", str(report)]) == 0
+    assert [f.get("path") for f in _lines(capsys)][:2] == paths[::-1]
+    assert [line[3:] for line in report.read_text().splitlines() if line.startswith("## ")] == paths
+
+
+def test_json_lines_unwritable_report_exits_2(note, tmp_path, capsys):
+    assert main([str(note), "--json-lines", "--llm", "none",
+                 "--report", str(tmp_path / "no" / "r.md")]) == 2
+    captured = capsys.readouterr()
+    assert "cannot write report" in captured.err
+    assert [x["type"] for x in map(json.loads, captured.out.splitlines())] == ["file", "summary"]
+
+
 def test_json_lines_excludes_other_output_modes(note):
     with pytest.raises(SystemExit) as e:
         main([str(note), "--json-lines", "--diff"])
