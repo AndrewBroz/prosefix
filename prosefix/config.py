@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import platform
 import time
 from datetime import datetime, timezone
@@ -27,7 +28,8 @@ def read_key(stdin: TextIO) -> str:
     return stdin.readline().strip()
 
 
-def _preset(llm: str) -> str:
+def preset(llm: str) -> str:
+    """adjudicate's preset for --llm: cached contacts no model, so it is none."""
     return "none" if llm in ("none", "cached") else llm
 
 
@@ -36,15 +38,17 @@ def normalize_url(url: str) -> str:
 
 
 def saved_for(url: str) -> dict:
-    """The api_key, timeout and thinking_switch in prosefix's config file when that file's
-    url is `url`, else {}. This lets a change of model keep the rest of the endpoint."""
+    """The api_key or api_key_env, timeout and thinking_switch in prosefix's config file
+    when that file's url is `url`, else {}. This lets a change of model keep the rest of
+    the endpoint. api_key_env is the variable's name, not its value."""
     try:
         saved = read_config(config_path())
     except ConfigError:
         return {}
-    if "url" not in saved or saved["url"][0].rstrip("/") != url.rstrip("/"):
+    if "url" not in saved or normalize_url(saved["url"][0]) != normalize_url(url):
         return {}
-    return {k: saved[k][0] for k in ("api_key", "timeout", "thinking_switch") if k in saved}
+    return {k: saved[k][0] for k in ("api_key", "api_key_env", "timeout", "thinking_switch")
+            if k in saved}
 
 
 def created(entry: dict) -> int | None:
@@ -69,13 +73,14 @@ def endpoint_from_flags(llm: str, url, model, key, timeout, thinking_switch=Fals
     """With `url`, an endpoint built from the flags alone, so a broken config file cannot
     block testing it. Without, the endpoint prosefix would use (None for no model)."""
     if not url:
-        return resolve_endpoint("prosefix", _preset(llm), model=model, key=key or None,
+        return resolve_endpoint("prosefix", preset(llm), model=model, key=key or None,
                                 timeout=timeout)
     if timeout is not None and timeout <= 0:
         raise ConfigError(f"--timeout must be a positive number of seconds, not {timeout!r}")
     url = normalize_url(url)
     saved = saved_for(url)
-    ep = Endpoint(url, model or "", key or saved.get("api_key", ""),
+    key = key or saved.get("api_key") or os.environ.get(saved.get("api_key_env", ""), "")
+    ep = Endpoint(url, model or "", key,
                   timeout=timeout or saved.get("timeout", DEFAULT_TIMEOUT),
                   thinking_switch=thinking_switch or saved.get("thinking_switch", False))
     if not ep.model:
@@ -116,12 +121,12 @@ def doctor(llm: str, url, model, timeout) -> dict:
                       "path": path, "adds": tools.ADDS[name], "fix": tools.install_command(name)})
     endpoint = {"found": False, "url": None, "model": None, "source": None, "error": None}
     try:
-        ep = resolve_endpoint("prosefix", _preset(llm), url=url, model=model, timeout=timeout)
+        ep = resolve_endpoint("prosefix", preset(llm), url=url, model=model, timeout=timeout)
     except ConfigError as e:
         endpoint["error"] = str(e)
     else:
         if ep is None:
-            endpoint["error"] = ("--llm none: no model is used" if _preset(llm) == "none" else
+            endpoint["error"] = ("--llm none: no model is used" if preset(llm) == "none" else
                                  "nothing is configured and no local Ollama with a model is running")
         else:
             endpoint.update(found=True, url=ep.url, model=ep.model, source=ep.sources.get("url"))
@@ -148,9 +153,11 @@ def setup(url, model, key, thinking_switch, timeout) -> dict:
     if not tested["ok"]:
         return result
     values = {"url": ep.url, "model": ep.model}
-    if ep.key:
-        values["api_key"] = ep.key
     saved = saved_for(ep.url)
+    if key:
+        values["api_key"] = key
+    else:                                   # the saved key, or the name of its variable
+        values.update({k: saved[k] for k in ("api_key", "api_key_env") if k in saved})
     if "timeout" in saved:                  # --timeout is for the test only
         values["timeout"] = saved["timeout"]
     if ep.thinking_switch:

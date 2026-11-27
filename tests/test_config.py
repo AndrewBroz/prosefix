@@ -311,3 +311,21 @@ def test_setup_for_the_same_url_keeps_timeout_and_thinking_switch(
         "url": URL, "model": "m2", "api_key": "saved", "timeout": 5, "thinking_switch": True}
     body = json.loads(server.requests[-1].data)
     assert body["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_same_url_keeps_a_saved_key_variable(capsys, monkeypatch, isolated_llm_config):
+    server = Server(monkeypatch)
+    path = write_config(isolated_llm_config, f'[llm]\nurl = "{URL}/chat/completions"\nmodel = "m1"\n'
+                                             'api_key_env = "PROSEFIX_TEST_KEY"\n')
+    monkeypatch.setenv("PROSEFIX_TEST_KEY", "env-key")
+    run(capsys, monkeypatch, ["--check-endpoint", "--json", "--url", URL])
+    assert server.auth() == {"Bearer env-key"}
+    code, out, _ = run(capsys, monkeypatch, ["--setup", "--json", "--url", URL, "--model", "m2"])
+    assert code == 0 and "env-key" not in path.read_text()
+    assert tomllib.loads(path.read_text())["llm"] == {
+        "url": URL, "model": "m2", "api_key_env": "PROSEFIX_TEST_KEY"}
+    monkeypatch.delenv("PROSEFIX_TEST_KEY")
+    code, _, _ = run(capsys, monkeypatch, ["--setup", "--json", "--url", URL, "--model", "m1"])
+    assert code == 0 and tomllib.loads(path.read_text())["llm"]["api_key_env"] == "PROSEFIX_TEST_KEY"
+    code, _, _ = run(capsys, monkeypatch, SETUP, stdin="typed\n")
+    assert tomllib.loads(path.read_text())["llm"] == {"url": URL, "model": "m1", "api_key": "typed"}

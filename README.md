@@ -190,7 +190,7 @@ Known limits: an answer to a proofix compound question applies to every occurren
 - `prosefix --check-endpoint --json [--url URL] [--model NAME]`: tests the endpoint and gives `ok`, `url`, `model`, `models`, `model_info`, `latency_ms` and `error`. `model_info` lists each model's `id` and `created` (Unix seconds, or null) in the server's order. It exits 1 when the test fails.
 - `prosefix --setup --url URL [--model NAME] [--thinking-switch] --json`: tests the endpoint and, only if the test passes, writes `~/.config/prosefix/config.toml` with mode 0600. It gives `ok`, `written`, `url`, `model` and `error`, and exits 1 when nothing was written.
 
-`--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. Without `--key-stdin`, a `--url` equal to the one saved in prosefix's config file uses the saved key, timeout and thinking switch, so a change of model keeps them. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
+`--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. Without `--key-stdin`, a `--url` equal to the one saved in prosefix's config file uses the saved key (`api_key`, or `api_key_env` by name), timeout and thinking switch, so a change of model keeps them. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
 
 ## License
 

@@ -226,9 +226,8 @@ def _doctor(args) -> int:
     t = tools.detect()
     for name, found in (("vale", t.vale), ("languagetool", t.languagetool), ("typos", t.typos)):
         print(f"{name:<13}" + (f"found    {found}" if found else f"missing  {tools.install_hint(name)}"))
-    preset = "none" if args.llm in ("none", "cached") else args.llm
-    check_endpoint("prosefix", out=sys.stdout, preset=preset, url=args.url, model=args.model,
-                   timeout=args.timeout)
+    check_endpoint("prosefix", out=sys.stdout, preset=config.preset(args.llm), url=args.url,
+                   model=args.model, timeout=args.timeout)
     try:
         src = find_project(Path.cwd()).source
     except SettingsError as e:
@@ -420,9 +419,8 @@ def _main(argv=None) -> int:
     if args.check_endpoint and args.json:
         return _check_endpoint_json(args)
     if args.check_endpoint:
-        preset = "none" if args.llm in ("none", "cached") else args.llm
-        return check_endpoint("prosefix", preset=preset, url=args.url, model=args.model,
-                              timeout=args.timeout)
+        return check_endpoint("prosefix", preset=config.preset(args.llm), url=args.url,
+                              model=args.model, timeout=args.timeout)
     if args.doctor and args.json:
         return _print_json(config.doctor(args.llm, args.url, args.model, args.timeout))
     if args.doctor:

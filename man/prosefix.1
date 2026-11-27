@@ -882,17 +882,20 @@ Without
 .BR \-\-key\-stdin ,
 a
 .B \-\-url
-equal to the url in prosefix's config file uses that file's api_key, timeout
-and thinking_switch, both in
+equal to the url in prosefix's config file uses that file's api_key or
+api_key_env, timeout and thinking_switch, both in
 .B \-\-check\-endpoint \-\-json
 and in
 .BR "\-\-setup \-\-url" ,
-so a change of model keeps them. A different
+so a change of model keeps them.
+.B \-\-setup
+saves api_key_env as the variable's name, never its value; the test uses
+the variable when it is set. A different
 .B \-\-url
 gets no key. A trailing slash and a trailing /chat/completions are removed
 from
-.B \-\-url
-first.
+.BR \-\-url ,
+and from the saved url before the two are compared.
 .SH ENVIRONMENT
 .TP
 .BR PROSEFIX_LLM_URL ", " PROSEFIX_LLM_MODEL ", " PROSEFIX_LLM_KEY
