@@ -43,7 +43,8 @@ def file_entry(r) -> dict:
 
 def _review_item(i, m: list[int]) -> dict:
     """A review item with options is a question: it also gets its span in output
-    (m maps output's code points to UTF-16), its options and its cache key."""
+    (m maps output's code points to UTF-16), its options, its explanation when it has
+    one, and its cache key."""
     out = {"pass": i.pass_, "line": i.line, "kind": i.kind, "check": i.check, "message": i.message}
     if not i.options:
         return out
@@ -51,7 +52,10 @@ def _review_item(i, m: list[int]) -> dict:
         out["start"], out["end"] = m[i.start], m[i.end]
     out.update(options=list(i.options), suggestion=i.suggestion,
                confidence=None if i.confidence is None else round(i.confidence, 3),
-               reason=i.reason, key=i.key)
+               reason=i.reason)
+    if i.explain:
+        out["explain"] = i.explain
+    out["key"] = i.key
     return out
 
 

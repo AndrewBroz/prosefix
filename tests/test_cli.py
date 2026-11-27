@@ -619,6 +619,7 @@ def test_json_question_offsets_point_into_output(tmp_path, capsys):
     assert set(q["options"]) == {"metre", "meter"} and q["suggestion"] is None
     assert len(q["key"]) == 24 and int(q["key"], 16) >= 0
     assert list(q)[:5] == ["pass", "line", "kind", "check", "message"]
+    assert q["explain"] and list(q)[-3:] == ["reason", "explain", "key"]
     assert all("key" not in i and "start" not in i for i in f["review"] if "options" not in i)
 
     p.write_text(f["output"])
@@ -626,6 +627,14 @@ def test_json_question_offsets_point_into_output(tmp_path, capsys):
     [again] = json.loads(capsys.readouterr().out)["files"]
     assert again["status"] == "unchanged"
     assert sorted(q["key"] for q in _questions(again)) == sorted(q["key"] for q in _questions(f))
+
+
+def test_json_question_without_explain_leaves_it_out():
+    from adjudicate import ReviewItem
+    item = ReviewItem(1, "question", "Which?", check="c", pass_="stylefix", start=0, end=1,
+                      options=("a", "b"), key="k", explain="")
+    q = jsonout._review_item(item, jsonout.utf16_offsets("a"))
+    assert "explain" not in q and list(q)[-2:] == ["reason", "key"]
 
 
 @needs_vale
