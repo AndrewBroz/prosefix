@@ -31,6 +31,7 @@ class ReviewItem:
     confidence: float | None = None
     reason: str = ""
     key: str = ""                      # Cache.key(scope, item), exactly
+    explain: str = ""                  # plain-prose rule for a person: the distinction in the target variety
 ```
 
 - stylefix and proofix fill these fields for every `undecided` item.
@@ -38,6 +39,14 @@ class ReviewItem:
   - for stylefix, the body it received;
   - for proofix, its input text.
   When a pass made no changes, as in prosefix's settling run, its intermediate texts equal its input, so these offsets are exact.
+
+**`explain`** (added 2026-11-27, Andrew). The question card shows `explain`. The people answering are mostly not editors, and they are often writing in a variety that isn't their own. So `explain` must:
+
+- be one or two short sentences of plain prose about the distinction in the target variety, naming the variety: "In British English, …". A style rule names the style instead: "Chicago style …".
+- include a tiny example where that helps.
+- contain no KEEP, no section numbers and no instructions to a model.
+
+`adjudicate.Item` gains `explain: str = ""`. Each detector writes the human sentence once. The model's `rule` is `explain` followed by any guidance meant only for the model, so the rule exists in one place. A LanguageTool question uses LanguageTool's own message, cleaned up where needed. Every question kind gets an `explain`: sense-split words, variety spellings, serial comma, numerals, logical punctuation, abbreviations, doubled words, held typos, compounds and LanguageTool matches.
 
 `adjudicate.core.Cache` additions:
 
@@ -63,7 +72,8 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
  "review":[
    {"pass":"stylefix","line":12,"kind":"undecided","check":"ambiguous","message":"licence or license?",
     "start":118,"end":125,"options":["licence","license"],"suggestion":"licence","confidence":0.62,
-    "reason":"noun sense","key":"3b9e0c1d2a4f5e6a7b8c9d0e"},
+    "reason":"noun sense","key":"3b9e0c1d2a4f5e6a7b8c9d0e",
+    "explain":"In British English, \u2018licence\u2019 is the noun (a driving licence) and \u2018license\u2019 is the verb (licensed to sell)."},
    {"pass":"proofix","line":20,"kind":"alert","check":"PASSIVE_VOICE","message":"…"}],
  "output":"…full settled text…"}
 {"type":"summary","schema":1,"prosefix":"0.3.0","endpoint":{"url":"…","model":"…","source":"…"},

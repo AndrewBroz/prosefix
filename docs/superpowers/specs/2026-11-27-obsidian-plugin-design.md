@@ -124,6 +124,7 @@ The likely implementation: when `output` differs from the input, prosefix runs o
   - the file and line;
   - the question in plain words, from prosefix's `message`;
   - the sentence with the span highlighted;
+  - **the rule, in plain words** (`explain`): the distinction in the target variety, with a tiny example. Most users are not editors and often write in a variety that isn't their own (Andrew);
   - the model's suggestion, with its reason and confidence, where there is one;
   - option buttons, the suggestion marked;
   - **Keep** and **Edit…**. Edit… is free text, stored as the user's own choice.
