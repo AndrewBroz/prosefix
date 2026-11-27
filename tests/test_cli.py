@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -522,3 +523,32 @@ def test_review_items_sorted_by_line(monkeypatch):
     lines = [i.line for i in r.review]
     assert lines == sorted(lines) and [i.message for i in r.review][:3] == [
         "proof on 1", "proof on 2", "style on 3"]
+
+
+def test_json_input_sha256(note, capsys):
+    main([str(note), "--json", "--llm", "none"])
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["input_sha256"] == hashlib.sha256(note.read_bytes()).hexdigest()
+
+
+def test_json_stdin_keeps_crlf_and_hashes_bytes(monkeypatch, capsys):
+    raw = b"a\r\nb\r\n"
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="ascii"))
+    main(["-", "--json", "--llm", "none"])
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["input_sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+def test_json_error_entry_has_no_input_sha256(tmp_path, capsys):
+    p = tmp_path / "bad.md"
+    p.write_bytes(b"\xff\xfe bad")
+    main([str(p), "--json", "--llm", "none"])
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["status"] == "error" and "input_sha256" not in f
+
+
+def test_stdin_not_utf8_is_an_error_result(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"\xff\xfe"), encoding="ascii"))
+    assert main(["-", "--json", "--llm", "none"]) == 2
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["status"] == "error" and f["reason"].startswith("not UTF-8 text")

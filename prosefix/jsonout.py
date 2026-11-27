@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from . import __version__
 
 
@@ -24,6 +26,7 @@ def file_entry(r) -> dict:
         entry["settings"]["variety_conversion"] = False
     if r.status == "error":
         return entry
+    entry["input_sha256"] = hashlib.sha256(r.original.encode("utf-8")).hexdigest()
     m = utf16_offsets(r.original)
     entry["changes"] = [{"id": c.id, "pass": c.pass_, "check": c.check,
                          "start": m[c.start], "end": m[c.end],

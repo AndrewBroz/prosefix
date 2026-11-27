@@ -134,6 +134,12 @@ class Job:
     error: str | None = None
 
 
+def _read_stdin() -> str:
+    """Stdin as UTF-8 text with its line endings kept, whatever the locale."""
+    buffer = getattr(sys.stdin, "buffer", None)
+    return buffer.read().decode("utf-8") if buffer else sys.stdin.read()
+
+
 def _walk(directory: Path):
     for p in sorted(directory.rglob("*")):
         rel = p.relative_to(directory)
@@ -364,8 +370,11 @@ def _main(argv=None) -> int:
     for raw in args.paths:
         if raw == "-":
             label = str(args.stdin_filename) if args.stdin_filename else "-"
-            jobs.append(Job(label, None, args.stdin_filename or Path.cwd() / "stdin.md",
-                            text=sys.stdin.read()))
+            lookup = args.stdin_filename or Path.cwd() / "stdin.md"
+            try:
+                jobs.append(Job(label, None, lookup, text=_read_stdin()))
+            except UnicodeDecodeError as e:
+                jobs.append(Job(label, None, lookup, error=f"not UTF-8 text: {e.reason}"))
             continue
         p = Path(raw)
         if p.is_dir():
@@ -380,6 +389,8 @@ def _main(argv=None) -> int:
 
     def run(job: Job) -> engine.FileResult:
         text, settings = job.text, Settings()
+        if job.error:
+            return engine.FileResult(job.label, "error", job.error, settings, "", "")
         if job.path is None and args.stdin_filename and _is_excluded(job.lookup):
             src = find_project(job.lookup).source
             return engine.FileResult(job.label, "skipped", f"excluded by {src}", settings, text, text)
@@ -507,7 +518,7 @@ def _main(argv=None) -> int:
     else:
         for job, r in zip(jobs, results):
             if job.path is None:                       # stdin filter: always emit text, even on error
-                sys.stdout.write(r.output if r.status != "error" else job.text)
+                sys.stdout.write(r.output if r.status != "error" else job.text or "")
                 continue
             if r.status == "error" or not (args.output or r.status == "changed"):
                 continue
