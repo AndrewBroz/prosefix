@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import io
-import json
 import platform
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
 from adjudicate import ConfigError, resolve_endpoint
-from adjudicate.llm import DEFAULT_TIMEOUT, Endpoint, LLMError, config_home, read_config
+from adjudicate.llm import (DEFAULT_TIMEOUT, Endpoint, LLMError, config_home, list_model_entries,
+                            read_config)
 from adjudicate.setup import PING, Prompter, save_config
 
 from . import __version__, tools
@@ -49,34 +47,6 @@ def saved_for(url: str) -> dict:
     return {k: saved[k][0] for k in ("api_key", "timeout", "thinking_switch") if k in saved}
 
 
-def list_models(ep: Endpoint, timeout: float = 5.0) -> tuple[list[dict] | None, str]:
-    """(the entries the server lists at /models, "") or, if that fails, (None, why).
-    It reads the response as adjudicate's list_models_detail does, with the same error
-    text, but keeps each entry so a caller can read more than its id."""
-    req = urllib.request.Request(ep.url.rstrip("/") + "/models", headers=ep._headers())
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.load(resp)
-    except urllib.error.HTTPError as e:
-        try:
-            body = e.read().decode(errors="replace").strip()
-        except Exception:
-            body = ""
-        body = " ".join(body.split())[:200]
-        return None, f"HTTP {e.code}" + (f": {body}" if body else "")
-    except urllib.error.URLError as e:
-        return None, str(e.reason)
-    except ValueError as e:
-        return None, f"not a JSON response ({e})"
-    except Exception as e:
-        return None, str(e) or type(e).__name__
-    items = data.get("data", []) if isinstance(data, dict) else []
-    # A gateway routing any name (LiteLLM lists "*", "openai/*") offers a
-    # pattern, not a model that can be requested.
-    return [m for m in items if isinstance(m, dict) and isinstance(m.get("id"), str)
-            and m["id"] and "*" not in m["id"]], ""
-
-
 def created(entry: dict) -> int | None:
     """When the model was created, in unix seconds. OpenAI-style servers give a number
     in "created"; some others give an ISO timestamp in "created_at". None for neither."""
@@ -109,7 +79,7 @@ def endpoint_from_flags(llm: str, url, model, key, timeout, thinking_switch=Fals
                   timeout=timeout or saved.get("timeout", DEFAULT_TIMEOUT),
                   thinking_switch=thinking_switch or saved.get("thinking_switch", False))
     if not ep.model:
-        entries = list_models(ep)[0]
+        entries = list_model_entries(ep)[0]
         if not entries:
             raise ConfigError(f"no model set for {url} and the server lists none; pass --model")
         ep.model = entries[0]["id"]
@@ -118,7 +88,7 @@ def endpoint_from_flags(llm: str, url, model, key, timeout, thinking_switch=Fals
 
 def test_endpoint(ep: Endpoint) -> dict:
     """List the models, then send one chat request."""
-    entries = list_models(ep)[0] or []
+    entries = list_model_entries(ep)[0] or []
     t0 = time.monotonic()
     try:
         ep.chat(PING, "ping", timeout=min(ep.timeout, 30))
