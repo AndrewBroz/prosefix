@@ -1,0 +1,166 @@
+# prosefix CLI and JSON for the Obsidian plugin: implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build section 2 of the plugin contract, "CLI and JSON", in prosefix, as release 0.3.0.
+
+**Architecture:** `engine.process` settles its output by running again on it until nothing changes, and composes every stage's changes against the input. `jsonout` gains `input_sha256`, question fields and a JSON-lines entry. `cli` gains `--json-lines`, `--decide`, `--key-stdin`, and JSON forms of `--doctor`, `--check-endpoint` and non-interactive `--setup`; the code for those three lives in a new `prosefix/config.py`.
+
+**Tech Stack:** Python 3.11+, pytest, uv, adjudicate / stylefix / proofix as editable path sources.
+
+**Spec:** `docs/superpowers/specs/2026-11-27-plugin-contract.md` (section 2 is the contract), with `docs/superpowers/specs/2026-11-27-obsidian-plugin-design.md` ("`output` is settled", "What prosefix and its libraries must add").
+
+## Global Constraints
+
+- The release is **0.3.0** (`pyproject.toml`, `prosefix/__init__.py`, man page `.TH`).
+- All JSON offsets are UTF-16 code units. Change offsets are into the input; question offsets are into `output`.
+- `status` is one of `changed`, `unchanged`, `skipped`, `error`. For `error`, only `path`, `status`, `reason` and `settings` are present.
+- Exit codes: 0 success, 1 `--check` finding changes or `--check-endpoint` failing, 2 usage or configuration error. With `--json-lines`, a failure on one file is reported in its line and doesn't change the exit code.
+- The config file is `$XDG_CONFIG_HOME/prosefix/config.toml` (default `~/.config/prosefix/config.toml`), written with mode 0600.
+- An API key from `--key-stdin` is never echoed and never written anywhere except the config file by `--setup`.
+- Tests never reach a real model: `tests/conftest.py` isolates config; fake endpoints subclass `adjudicate.llm.Endpoint` (see `test_model_removed_double_is_labelled_by_the_model`) or monkeypatch `urllib`.
+- Writing: plain short sentences in docs, commits and comments (Andrew's CLAUDE.md).
+
+## Review Focus
+
+1. **Settling never converges** (two passes flip a span back and forth): the run must end, and `output` must be the input of the last run so review offsets stay exact. Test in Task 1.
+2. **Text outside the BMP and front matter** before a question: UTF-16 offsets must point at the span in `output`. Test in Task 7.
+3. **CRLF or non-UTF-8 locale on stdin** for `--json-lines -`: `input_sha256` must hash the exact bytes the plugin sent. Test in Task 2.
+4. **An existing config with an unset `api_key_env`** when the user runs `--setup --url … --json`: setup must still test and write, not fail with a configuration error. Test in Task 5.
+5. **A missing path in `--json-lines`**: one error line, exit 0, the other files still reported. Test in Task 3.
+
+---
+
+### Task 1: Settled output
+
+**Files:**
+- Modify: `prosefix/engine.py` (`process`)
+- Test: `tests/test_engine.py`
+
+**Interfaces:**
+- Produces: `engine.process(...)` unchanged in signature. Its `FileResult.output` is settled; `FileResult.review` comes from the run whose input is `output`; `FileResult.changes` compose every stage from input to `output`. Review items are rebuilt with `dataclasses.replace` so new `ReviewItem` fields survive. Module constant `MAX_RUNS = 3`.
+- Produces: `engine.compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> list[Change]`. Each stage is `(text_before, changes)`; consecutive stages chain. Ids are set before the call.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_output_is_settled(monkeypatch):
+    # an endpoint whose answer depends on the text: run 1 changes a word,
+    # and the change exposes a second confident change that only a second run finds
+    ...
+    r = engine.process("t.md", text, s, ep, caches, replay=False)
+    again = engine.process("t.md", r.output, s, ep, caches, replay=False)
+    assert again.status == "unchanged" and again.output == r.output
+    assert [(i.line, i.message) for i in again.review] == [(i.line, i.message) for i in r.review]
+    assert apply_changes(text, r.changes) == r.output
+    assert len({c.id for c in r.changes}) == len(r.changes)
+
+def test_settling_stops_when_runs_never_converge(monkeypatch):
+    # monkeypatch the single-run helper to flip "a" <-> "b" forever
+    r = engine.process(...)
+    assert calls == engine.MAX_RUNS
+    assert apply_changes(text, r.changes) == r.output      # output = input of the last run
+```
+
+Use a real case for the first test: a `Settings(target="uk")` note where stylefix's change makes proofix's input differ, found by trying; if no natural case, monkeypatch the one-run helper to return a scripted sequence of texts.
+
+- [ ] **Step 2: Run them; they fail.** `uv run pytest tests/test_engine.py -k settl -v`
+- [ ] **Step 3: Implement.** Split today's body of `process` after front matter into `_run_once(body, settings, endpoint, caches, replay, parallel, lt, opts) -> _Run` with `text_in, middle, first, final, second, review, skipped`. `process` calls it until `final == text_in` or `MAX_RUNS` runs; on hitting the cap it drops the last run's stages and uses its input as output. Stage ids: stylefix stages `s1, s2, …`, second-pass stages `p1, p2, …`, numbered across runs. `compose_stages` folds: `effective = [c for c in R if c.id not in superseded(R)]`; `R = superseded_part + compose(original, text_k, effective, S)`; then close `depends_on` transitively.
+- [ ] **Step 4: Run the full engine and CLI tests.** `uv run pytest tests/test_engine.py tests/test_cli.py -q` — all pass.
+- [ ] **Step 5: Commit** `Settled output: prosefix runs again on its output until nothing changes; review items come from that run`
+
+### Task 2: `input_sha256` and exact stdin
+
+**Files:** Modify `prosefix/jsonout.py`, `prosefix/cli.py` (stdin read). Test `tests/test_cli.py`.
+
+**Interfaces:** `jsonout.file_entry(r)` adds `"input_sha256": hashlib.sha256(r.original.encode("utf-8")).hexdigest()` for every status except `error`.
+
+- [ ] **Step 1: Tests.** `test_json_input_sha256` (file: hash equals `sha256(path.read_bytes())`); `test_json_stdin_keeps_crlf_and_hashes_bytes` (monkeypatch `sys.stdin` with `io.TextIOWrapper(io.BytesIO(b"a\r\nb\r\n"), encoding="ascii")`; hash equals `sha256(b"a\r\nb\r\n")`); error entries have no `input_sha256`.
+- [ ] **Step 2: Run; they fail.**
+- [ ] **Step 3: Implement.** stdin is read as `sys.stdin.buffer.read().decode("utf-8")` when `buffer` exists (keeps `\r\n`, ignores the locale), else `sys.stdin.read()`. A decode error becomes the file's `error` result ("not UTF-8 text").
+- [ ] **Step 4: Run; pass.**
+- [ ] **Step 5: Commit** `JSON: input_sha256 on each file entry; stdin read as UTF-8 bytes, line endings kept`
+
+### Task 3: `--json-lines`
+
+**Files:** Modify `prosefix/cli.py`, `prosefix/jsonout.py`. Test `tests/test_cli.py`.
+
+**Interfaces:**
+- `jsonout.summary(endpoint, skipped) -> dict` = `{"schema":1,"prosefix":…,"endpoint":…,"skipped":[…]}`; `document()` uses it.
+- `jsonout.line(entry_or_summary: dict, type_: str) -> str`: one compact JSON line, `"type"` first.
+
+- [ ] **Step 1: Tests.**
+  - `test_json_lines_one_line_per_file_then_summary`: two notes → three lines; the first two have `type == "file"`, the last `type == "summary"` with `schema == 1` and `prosefix == __version__`; notes untouched.
+  - `test_json_lines_missing_path_is_an_error_line`: one real note and one missing path → an error line with only `type, path, status, reason, settings`, and exit 0.
+  - `test_json_lines_stdin`: `- --stdin-filename x.md` → one file line with `path == "x.md"`, then the summary.
+  - `test_json_lines_excludes_other_output_modes`: `--json-lines --diff` is a usage error.
+- [ ] **Step 2: Run; they fail.**
+- [ ] **Step 3: Implement.** `--json-lines` joins the `--diff/--check/--json` group. Jobs are submitted to the pool and printed with `as_completed`, `flush=True`, from the main thread. Missing paths become error results instead of exit 2. Errors and warnings never print to stdout. Exit 0 unless a usage or configuration error stops the run.
+- [ ] **Step 4: Run; pass.**
+- [ ] **Step 5: Commit** `--json-lines: one flushed line per file as it finishes, then a summary line`
+
+### Task 4: `--doctor --json` and `--check-endpoint --json` with `--key-stdin`
+
+**Files:** Create `prosefix/config.py`; modify `prosefix/cli.py`, `prosefix/tools.py`. Test `tests/test_config.py`.
+
+**Interfaces:**
+- `tools.ADDS = {"vale": "variety, guide, ambiguous, numbers", "languagetool": "mechanical, adjudicated", "typos": "typos"}` (strings from the contract).
+- `tools.version(path: str) -> str | None`: runs `path --version` (10 s timeout) and returns the first `\d+(\.\d+)+`.
+- `config.doctor(llm: str, url, model, timeout) -> dict` (contract shape; `config_file` and `settings_file` are null when there is none).
+- `config.endpoint_from_flags(llm, url, model, key, timeout, thinking_switch=False) -> Endpoint | None`: with `url`, an `Endpoint` built from the flags alone (model discovered from `/models` when missing; `ConfigError` when none); otherwise `resolve_endpoint`.
+- `config.test_endpoint(ep: Endpoint) -> dict` = `{"ok","url","model","models","latency_ms","error"}`, pinging with `adjudicate.setup.PING`.
+- `config.read_key(stdin) -> str`: the first line, stripped.
+
+- [ ] **Step 1: Tests** (fake `/models` and `/chat/completions` by monkeypatching `urllib.request.urlopen`):
+  - doctor JSON has `schema 1`, three tools in order vale, languagetool, typos, each with the six keys; with `PATH=/nonexistent` every tool has `found false, version null, path null` and its `fix`.
+  - doctor with a config naming an unset `api_key_env` → `endpoint.found false`, `error` names the variable.
+  - check-endpoint JSON ok → exit 0, `models` listed, `latency_ms` an int; chat failing → `ok false`, `error` set, exit 1; no endpoint → `ok false`, exit 1.
+  - `--key-stdin`: the key reaches the `Authorization` header and appears nowhere in stdout or stderr.
+- [ ] **Step 2: Run; they fail.**
+- [ ] **Step 3: Implement**, then wire `--doctor --json`, `--check-endpoint --json` and `--key-stdin` (valid only with `--check-endpoint` or `--setup`) in `cli._main`.
+- [ ] **Step 4: Run; pass.**
+- [ ] **Step 5: Commit** `--doctor --json and --check-endpoint --json; --key-stdin reads the API key from stdin`
+
+### Task 5: Non-interactive `--setup --url … --json`
+
+**Files:** Modify `prosefix/config.py`, `prosefix/cli.py`. Test `tests/test_config.py`.
+
+**Interfaces:** `config.setup(url, model, key, thinking_switch, timeout) -> dict` = `{"ok","written","url","model","error"}`. It writes through `adjudicate.setup.save_config(path, values, Prompter(StringIO("y\n"), out), secret=True)`, which keeps other tables, backs up the old file and writes mode 0600.
+
+- [ ] **Step 1: Tests.**
+  - passing test → file written, `stat.S_IMODE == 0o600`, `[llm]` has `url`, `model`, `api_key` from stdin; `written` is the path; exit 0.
+  - failing test → nothing written, `ok false`, exit 1.
+  - existing config with an unset `api_key_env` → setup succeeds and the new table has no `api_key_env`.
+  - `--setup --json` without `--url`, and `--setup --url` without `--json`, are usage errors (exit 2).
+- [ ] **Step 2: Run; they fail.**
+- [ ] **Step 3: Implement.** The URL is trimmed of a trailing `/` and `/chat/completions`. `thinking_switch = true` is written only with `--thinking-switch`.
+- [ ] **Step 4: Run; pass.**
+- [ ] **Step 5: Commit** `--setup --url … --json: tests the endpoint, then writes the config with mode 0600`
+
+### Task 6: stylefix 0.9
+
+- [ ] Pin `stylefix>=0.9,<0.10`; `uv lock`; full suite passes; commit `Require stylefix 0.9 (logical punctuation at closing quotes)`.
+
+### Task 7: Questions in JSON (after stream 1 merges `answerable-review-items`)
+
+**Files:** Modify `prosefix/engine.py`, `prosefix/jsonout.py`. Test `tests/test_cli.py`.
+
+**Interfaces:** In `process`, a review item with `start is not None` gets `start/end += len(head)`, so `FileResult.review` offsets are code points into `output`. `file_entry` emits `start`, `end` (UTF-16 into `output`), `options`, `suggestion`, `confidence`, `reason`, `key` for items with `options`, and none of them for other items.
+
+- [ ] **Test** `test_json_question_offsets_point_into_output`: a note with front matter and an emoji before an ambiguous word; `output` encoded UTF-16 sliced at `start:end` equals the word; `key` is 24 hex characters; a second `--json` run on `output` gives `unchanged` and the same keys.
+- [ ] Set the proofix option (named by stream 1) for `--json` and `--json-lines`; test that a LanguageTool match with several suggestions is a question without a model.
+- [ ] Commit.
+
+### Task 8: `--decide`
+
+**Files:** Modify `prosefix/settings.py` (extract `cache_path(project: Project) -> Path`, used by `resolve`), `prosefix/cli.py`. Test `tests/test_cli.py`.
+
+- [ ] **Tests:** three decisions (an option, `"KEEP"`, `{"text": …}`) across a project and a loose note → `{"written": 3, "caches": [project cache, user cache]}`, exit 0; entries have `decided_by == "user"`. Malformed input (not JSON, no `decisions`, a decision without `key`, a bad `choice`) → `{"error": …}`, exit 2, nothing written. Round trip: `--json` → `--decide` the question's key → `--json --llm cached` applies the answer and no longer asks.
+- [ ] **Implement:** validate everything first, then `Cache.put_user` per decision and save each cache once.
+- [ ] Commit.
+
+### Task 9: Pins, docs, version
+
+- [ ] Pin the new adjudicate, stylefix and proofix versions; `uv lock`.
+- [ ] README JSON section and man page: `--json-lines`, `--decide`, `--key-stdin`, the JSON forms, `input_sha256`, question fields, settled output, offsets (changes into the input, questions into `output`).
+- [ ] Version 0.3.0; full suite; commit; merge into `master` with `Merge <branch>: <summary>`.
