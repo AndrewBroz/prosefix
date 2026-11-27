@@ -658,3 +658,29 @@ def test_users_answer_is_labelled_user(tmp_path, capsys):
     [c] = [c for c in f["changes"] if c["after"] == "metre"]
     assert (c["decided_by"], c["reason"]) == ("user", "your answer")
     assert q["key"] not in [x["key"] for x in _questions(f)]
+
+
+def _have_lt():
+    return shutil.which("languagetool") or shutil.which("languagetool-commandline")
+
+
+@pytest.mark.skipif(not _have_lt(), reason="needs languagetool")
+def test_json_question_asked_once_per_key(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")    # LanguageTool's command line reports "I has" twice
+    p = tmp_path / "n.md"
+    p.write_text("I has a apple and there going home.\n")
+    main([str(p), "--json", "--target", "us", "--llm", "none"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    keys = [q["key"] for q in _questions(f)]
+    assert keys and len(keys) == len(set(keys))
+
+
+@needs_vale
+@pytest.mark.skipif(not _have_lt(), reason="needs languagetool")
+def test_json_one_question_per_span_stylefix_first(tmp_path, capsys):
+    p = tmp_path / "n.md"
+    p.write_text("We need a license to practice here.\n")
+    main([str(p), "--json", "--target", "uk", "--llm", "none"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    on_license = [q for q in _questions(f) if f["output"][q["start"]:q["end"]] == "license"]
+    assert [q["pass"] for q in on_license] == ["stylefix"]

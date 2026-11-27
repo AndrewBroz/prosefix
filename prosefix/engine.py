@@ -236,12 +236,29 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
               replace(i, line=i.line + head_lines, start=i.start + shift, end=i.end + shift)
               for i in settled.review]
     review.sort(key=lambda i: i.line)             # stable: each pass's order kept within a line
+    review = _one_question_each(review)
     if settings.note:                  # prosefix's own note is about the front matter: line 1
         review.insert(0, ReviewItem(1, "note", settings.note, "settings", "prosefix"))
     skipped = list(dict.fromkeys(k for r in runs for k in r.skipped))
     output = head + settled.text_in
     return FileResult(label, "changed" if output != text else "unchanged", None, settings,
                       text, output, changes, review, skipped)
+
+
+def _one_question_each(review: list[ReviewItem]) -> list[ReviewItem]:
+    """Drops a question (an item with options) whose key, or whose span, an earlier
+    question has. stylefix's items come first, so its question on a span wins over
+    proofix's; once it is answered, the next run asks the other if it still applies."""
+    seen: set = set()
+    out = []
+    for i in review:
+        if i.options:
+            marks = {("key", i.key)} | ({("span", i.start, i.end)} if i.start is not None else set())
+            if marks & seen:
+                continue
+            seen |= marks
+        out.append(i)
+    return out
 
 
 def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> list[Change]:
