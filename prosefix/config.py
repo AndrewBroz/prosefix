@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import io
+import json
 import platform
 import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TextIO
 
 from adjudicate import ConfigError, resolve_endpoint
-from adjudicate.llm import DEFAULT_TIMEOUT, Endpoint, LLMError, config_home, list_models, read_config
+from adjudicate.llm import DEFAULT_TIMEOUT, Endpoint, LLMError, config_home, read_config
 from adjudicate.setup import PING, Prompter, save_config
 
 from . import __version__, tools
@@ -45,6 +49,52 @@ def saved_for(url: str) -> dict:
     return {k: saved[k][0] for k in ("api_key", "timeout", "thinking_switch") if k in saved}
 
 
+def list_models(ep: Endpoint, timeout: float = 5.0) -> tuple[list[dict] | None, str]:
+    """(the entries the server lists at /models, "") or, if that fails, (None, why).
+    It reads the response as adjudicate's list_models_detail does, with the same error
+    text, but keeps each entry so a caller can read more than its id."""
+    req = urllib.request.Request(ep.url.rstrip("/") + "/models", headers=ep._headers())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.load(resp)
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode(errors="replace").strip()
+        except Exception:
+            body = ""
+        body = " ".join(body.split())[:200]
+        return None, f"HTTP {e.code}" + (f": {body}" if body else "")
+    except urllib.error.URLError as e:
+        return None, str(e.reason)
+    except ValueError as e:
+        return None, f"not a JSON response ({e})"
+    except Exception as e:
+        return None, str(e) or type(e).__name__
+    items = data.get("data", []) if isinstance(data, dict) else []
+    # A gateway routing any name (LiteLLM lists "*", "openai/*") offers a
+    # pattern, not a model that can be requested.
+    return [m for m in items if isinstance(m, dict) and isinstance(m.get("id"), str)
+            and m["id"] and "*" not in m["id"]], ""
+
+
+def created(entry: dict) -> int | None:
+    """When the model was created, in unix seconds. OpenAI-style servers give a number
+    in "created"; some others give an ISO timestamp in "created_at". None for neither."""
+    value = entry.get("created")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value)
+    value = entry.get("created_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value)        # Python 3.11 accepts a trailing "Z"
+    except ValueError:
+        return None
+    if when.tzinfo is None:                         # a timestamp without an offset is read as UTC
+        when = when.replace(tzinfo=timezone.utc)
+    return int(when.timestamp())
+
+
 def endpoint_from_flags(llm: str, url, model, key, timeout, thinking_switch=False) -> Endpoint | None:
     """With `url`, an endpoint built from the flags alone, so a broken config file cannot
     block testing it. Without, the endpoint prosefix would use (None for no model)."""
@@ -59,16 +109,16 @@ def endpoint_from_flags(llm: str, url, model, key, timeout, thinking_switch=Fals
                   timeout=timeout or saved.get("timeout", DEFAULT_TIMEOUT),
                   thinking_switch=thinking_switch or saved.get("thinking_switch", False))
     if not ep.model:
-        models = list_models(ep) or []
-        if not models:
+        entries = list_models(ep)[0]
+        if not entries:
             raise ConfigError(f"no model set for {url} and the server lists none; pass --model")
-        ep.model = models[0]
+        ep.model = entries[0]["id"]
     return ep
 
 
 def test_endpoint(ep: Endpoint) -> dict:
     """List the models, then send one chat request."""
-    models = list_models(ep) or []
+    entries = list_models(ep)[0] or []
     t0 = time.monotonic()
     try:
         ep.chat(PING, "ping", timeout=min(ep.timeout, 30))
@@ -77,13 +127,14 @@ def test_endpoint(ep: Endpoint) -> dict:
         ok, error = False, str(e)
         if ep.key:
             error = error.replace(ep.key, "(hidden)")
-    return {"ok": ok, "url": ep.url, "model": ep.model, "models": models,
+    return {"ok": ok, "url": ep.url, "model": ep.model, "models": [m["id"] for m in entries],
+            "model_info": [{"id": m["id"], "created": created(m)} for m in entries],
             "latency_ms": round((time.monotonic() - t0) * 1000), "error": error}
 
 
 def failure(error: str) -> dict:
-    return {"ok": False, "url": None, "model": None, "models": [], "latency_ms": None,
-            "error": error}
+    return {"ok": False, "url": None, "model": None, "models": [], "model_info": [],
+            "latency_ms": None, "error": error}
 
 
 def doctor(llm: str, url, model, timeout) -> dict:
@@ -92,7 +143,7 @@ def doctor(llm: str, url, model, timeout) -> dict:
     for name in ("vale", "languagetool", "typos"):
         path = getattr(detected, name)
         found.append({"name": name, "found": bool(path), "version": tools.version(path) if path else None,
-                      "path": path, "adds": tools.ADDS[name], "fix": tools.install_hint(name)})
+                      "path": path, "adds": tools.ADDS[name], "fix": tools.install_command(name)})
     endpoint = {"found": False, "url": None, "model": None, "source": None, "error": None}
     try:
         ep = resolve_endpoint("prosefix", _preset(llm), url=url, model=model, timeout=timeout)

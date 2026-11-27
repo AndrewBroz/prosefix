@@ -9,13 +9,15 @@ import urllib.request
 
 import pytest
 
+from prosefix import tools
 from prosefix.cli import main
 
 URL = "http://models.test/v1"
 
 
 class Server:
-    """A fake OpenAI-compatible server behind urllib.request.urlopen."""
+    """A fake OpenAI-compatible server behind urllib.request.urlopen.
+    Each model is an id or a whole /models entry."""
 
     def __init__(self, monkeypatch, models=("m1", "m2"), chat_ok=True):
         self.models, self.chat_ok, self.requests = list(models), chat_ok, []
@@ -24,7 +26,8 @@ class Server:
     def urlopen(self, req, timeout=None):
         self.requests.append(req)
         if req.full_url.endswith("/models"):
-            return io.BytesIO(json.dumps({"data": [{"id": m} for m in self.models]}).encode())
+            data = [m if isinstance(m, dict) else {"id": m} for m in self.models]
+            return io.BytesIO(json.dumps({"data": data}).encode())
         if not self.chat_ok:
             raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, io.BytesIO(
                 b"bad key " + (req.get_header("Authorization") or "").encode()))
@@ -62,11 +65,38 @@ def test_doctor_json_shape(capsys, monkeypatch):
 
 def test_doctor_json_without_tools(capsys, monkeypatch):
     monkeypatch.setenv("PATH", "/nonexistent")
+    monkeypatch.setattr(tools, "BREW_PATHS", ())
     _, out, _ = run(capsys, monkeypatch, ["--doctor", "--json", "--llm", "none"])
-    tools = {t["name"]: t for t in json.loads(out)["tools"]}
-    assert all(not t["found"] and t["version"] is None and t["path"] is None for t in tools.values())
-    assert tools["vale"]["fix"] == "brew install vale"
-    assert tools["typos"]["fix"] == "brew install typos-cli"
+    by_name = {t["name"]: t for t in json.loads(out)["tools"]}
+    assert all(not t["found"] and t["version"] is None and t["path"] is None for t in by_name.values())
+    assert by_name["vale"]["fix"] == "brew install vale"
+    assert by_name["typos"]["fix"] == "brew install typos-cli"
+
+
+def _fake_brew(directory):
+    path = directory / "brew"
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_doctor_json_fix_uses_brews_full_path(capsys, monkeypatch, tmp_path):
+    brew = _fake_brew(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _, out, _ = run(capsys, monkeypatch, ["--doctor", "--json", "--llm", "none"])
+    by_name = {t["name"]: t for t in json.loads(out)["tools"]}
+    assert by_name["vale"]["fix"] == f"{brew} install vale"
+    assert by_name["typos"]["fix"] == f"{brew} install typos-cli"
+    _, out, _ = run(capsys, monkeypatch, ["--doctor", "--llm", "none"])
+    assert "missing  brew install vale" in out and str(brew) not in out
+
+
+def test_doctor_json_fix_finds_brew_off_path(capsys, monkeypatch, tmp_path):
+    brew = _fake_brew(tmp_path)
+    monkeypatch.setenv("PATH", "/nonexistent")
+    monkeypatch.setattr(tools, "BREW_PATHS", (str(tmp_path / "missing"), str(brew)))
+    _, out, _ = run(capsys, monkeypatch, ["--doctor", "--json", "--llm", "none"])
+    assert {t["name"]: t for t in json.loads(out)["tools"]}["vale"]["fix"] == f"{brew} install vale"
 
 
 def test_doctor_json_endpoint_and_files(capsys, monkeypatch, isolated_llm_config, tmp_path):
@@ -99,6 +129,27 @@ def test_check_endpoint_json_ok(capsys, monkeypatch):
     assert code == 0 and doc["ok"] is True and doc["error"] is None
     assert doc["url"] == URL and doc["model"] == "m1" and doc["models"] == ["m1", "m2"]
     assert isinstance(doc["latency_ms"], int)
+    assert doc["model_info"] == [{"id": "m1", "created": None}, {"id": "m2", "created": None}]
+
+
+def test_check_endpoint_json_model_info(capsys, monkeypatch):
+    server = Server(monkeypatch, models=[
+        {"id": "unix", "created": 1700000000},
+        {"id": "iso", "created_at": "2023-11-14T22:13:20Z"},
+        {"id": "offset", "created_at": "2023-11-14T23:13:20+01:00"},
+        {"id": "garbled", "created_at": "last Tuesday"},
+        {"id": "openai/*", "created": 1},
+        {"id": "bare"}])
+    code, out, _ = run(capsys, monkeypatch, ["--check-endpoint", "--json", "--url", URL,
+                                             "--model", "unix"])
+    doc = json.loads(out)
+    assert code == 0 and doc["models"] == ["unix", "iso", "offset", "garbled", "bare"]
+    assert doc["model_info"] == [{"id": "unix", "created": 1700000000},
+                                 {"id": "iso", "created": 1700000000},
+                                 {"id": "offset", "created": 1700000000},
+                                 {"id": "garbled", "created": None},
+                                 {"id": "bare", "created": None}]
+    assert sum(r.full_url.endswith("/models") for r in server.requests) == 1
 
 
 def test_check_endpoint_json_chat_fails(capsys, monkeypatch):
@@ -112,6 +163,7 @@ def test_check_endpoint_json_no_endpoint(capsys, monkeypatch):
     code, out, _ = run(capsys, monkeypatch, ["--check-endpoint", "--json"])
     doc = json.loads(out)
     assert code == 1 and doc["ok"] is False and doc["error"]
+    assert doc["models"] == [] and doc["model_info"] == []
 
 
 def test_check_endpoint_json_configuration_error(capsys, monkeypatch, isolated_llm_config):
