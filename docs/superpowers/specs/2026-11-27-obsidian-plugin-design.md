@@ -169,6 +169,28 @@ The likely implementation: when `output` differs from the input, prosefix runs o
   - under Advanced: skip tiers, jobs, timeout.
 - **First run without prosefix:** the panel opens on setup instead of failing.
 
+### Setup for someone with no technical background
+
+Andrew: the user may have no technical ability. Pasting one command into Terminal is the limit. Every other step happens in the GUI, and the user is guided through it. They'll do setup once, and again now and then when a new model comes out. The plugin should not make them learn anything they don't need.
+
+- **A guided setup in the panel**, step by step, with one thing to do on each screen. It opens on first use, and whenever something needed is missing. Each step says what to do and, in one plain sentence, why. It never asks the user to edit a file or a setting outside the plugin.
+- **Homebrew first.** The plugin checks for `brew` in `/opt/homebrew/bin` and `/usr/local/bin`. If it is missing, the first step installs Homebrew:
+  - the official one-line command with a Copy button;
+  - "Open Terminal", which opens the Terminal app with nothing typed;
+  - one sentence warning that Terminal will ask for the Mac's password and may install Apple's developer tools, and that this is normal.
+- **Then one command** installs prosefix and all its tools: `brew install andrewbroz/tap/prosefix`.
+- **No "Check again" in the normal path.** While a step waits on a command, the plugin checks every few seconds and moves on by itself once the command has finished. A manual "Check again" remains as a fallback.
+- **The plugin finds prosefix by itself** in Homebrew's directories. The path and PATH settings live under Advanced and are never part of the guided path.
+- **Choosing a model** is a choice between providers, not a form with a URL. My call on the providers:
+  - **Ollama**, a free model that runs on this Mac. The plugin detects it when it's running.
+  - **OpenAI**, **Anthropic** and **OpenRouter**, each needing only an API key. The step links to the page where that key is created.
+  - **Other**, under Advanced, for any URL and model.
+  The plugin fills in the URL and picks a sensible default model from the provider's list, then tests it and saves it. The builder must check each provider's OpenAI-compatible URL against its current documentation.
+- **When a new model comes out,** "Change model" in settings shows the provider's current models in a dropdown, newest first. Changing the model is one choice and one click.
+- **Plain words throughout.** "Language model", not "endpoint". "English: match the note / US / UK", not "variety". Pass, tier and check names stay out of the default UI and appear only under Advanced.
+- **Errors in plain words.** Each one says what happened and the one thing to do. A traceback or exit code goes behind "Show details" and is never the message.
+- **Updates.** When the plugin needs a newer prosefix, it shows `brew upgrade prosefix` with a Copy button and an automatic check, as in the steps above.
+
 ### Commands and entry points
 
 | Entry point | What it does |
