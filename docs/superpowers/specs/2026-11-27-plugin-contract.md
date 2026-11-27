@@ -83,10 +83,13 @@ It reads stdin:
 
 ```json
 {"decisions":[
-  {"path":"/v/Drafts/essay.md","key":"3b9e0c1d2a4f5e6a7b8c9d0e","choice":"licence"},
+  {"path":"/v/Drafts/essay.md","key":"3b9e0c1d2a4f5e6a7b8c9d0e","choice":"licence",
+   "word":"licence","options":["licence","license"]},
   {"path":"/v/Drafts/essay.md","key":"…","choice":"KEEP"},
   {"path":"/v/notes.md","key":"…","choice":{"text":"licensed"}}]}
 ```
+
+`word` (the text at the question's `start`:`end` in `output`) and `options` are optional. The plugin always copies them from the question. prosefix stores them with the answer and the note's path. An answer in one batch can change the sentence of another question in the same note, and so that question's key. After the cached re-run, prosefix carries an unused answer over to an open question in the same note with the same `word` and `options`, and runs again until nothing changes.
 
 It writes each decision into the cache that `path` resolves to: the project cache from the settings file, or the user cache. On success it prints `{"written":3,"caches":["/v/.prosefix/cache.json"]}` and exits 0. Malformed input prints `{"error":"…"}` and exits 2.
 
