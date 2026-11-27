@@ -164,3 +164,15 @@ Use a real case for the first test: a `Settings(target="uk")` note where stylefi
 - [ ] Pin the new adjudicate, stylefix and proofix versions; `uv lock`.
 - [ ] README JSON section and man page: `--json-lines`, `--decide`, `--key-stdin`, the JSON forms, `input_sha256`, question fields, settled output, offsets (changes into the input, questions into `output`).
 - [ ] Version 0.3.0; full suite; commit; merge into `master` with `Merge <branch>: <summary>`.
+
+### Task 10: Concurrent cache writers keep each other's answers (requested by the plugin session)
+
+`Cache.save` (adjudicate) and `CommaCache.save` (proofix) rewrite the whole file, so two processes saving at once (a `--decide` and a re-run sharing a cache) lose the first writer's entries, user answers included. Within one prosefix run, `-j` workers already share one cache object (`engine.caches_for`), so the risk is between processes.
+
+**adjudicate** (branch `cache-merge-save`, after `answerable-review-items`; patch bump to 0.3.4):
+- `Cache.save`: take `fcntl.flock(LOCK_EX)` on `<path>.lock`; re-read the file; merge: entries on disk updated with this object's entries, except that a disk entry with `decided_by: "user"` is never replaced by a non-user entry; write a temp file beside it and `os.replace`; set `self.data` to the merged result.
+- Test: two processes (`multiprocessing`, spawn) each load the same empty cache, add a different key, and save at the same moment (a barrier); both keys survive. A model entry saved over a user entry on disk leaves the user entry.
+
+**proofix** `CommaCache.save`: the same, after proofix's `answerable-review-items` merge. Comma entries have no user answers, so only the lock, re-read, merge and replace apply.
+
+**prosefix:** pin `adjudicate>=0.3.4`; `SharedCache.flush` still writes once per run through `Cache.save`.
