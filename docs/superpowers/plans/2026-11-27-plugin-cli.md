@@ -148,7 +148,9 @@ Use a real case for the first test: a `Settings(target="uk")` note where stylefi
 **Interfaces:** In `process`, a review item with `start is not None` gets `start/end += len(head)`, so `FileResult.review` offsets are code points into `output`. `file_entry` emits `start`, `end` (UTF-16 into `output`), `options`, `suggestion`, `confidence`, `reason`, `key` for items with `options`, and none of them for other items.
 
 - [ ] **Test** `test_json_question_offsets_point_into_output`: a note with front matter and an emoji before an ambiguous word; `output` encoded UTF-16 sliced at `start:end` equals the word; `key` is 24 hex characters; a second `--json` run on `output` gives `unchanged` and the same keys.
-- [ ] Set the proofix option (named by stream 1) for `--json` and `--json-lines`; test that a LanguageTool match with several suggestions is a question without a model.
+- [ ] Stream 1 added no new proofix option: `Options.replay_cache` already asks without an endpoint, in stylefix and proofix alike. `--json` and `--json-lines` pass `replay=True` to `engine.process` whatever `--llm` is, so the plain run and the `--llm cached` run ask the same questions. Test: with no model, `--json` and `--json --llm cached` report the same question keys.
+- [ ] A change made from a user's answer comes back from the libraries as `decided_by: "cache"` with `reason == "your answer"`. `engine.process` relabels it `decided_by: "user"` after composing, so `--json`, `--changes` and `--report` all say so. Test through a user entry put with `Cache.put_user`.
+- [ ] Pins: `adjudicate>=0.3.4,<0.4`, `stylefix>=0.10,<0.11`, `proofix>=0.8,<0.9`; `uv lock`.
 - [ ] Commit.
 
 ### Task 8: `--decide`
@@ -156,7 +158,9 @@ Use a real case for the first test: a `Settings(target="uk")` note where stylefi
 **Files:** Modify `prosefix/settings.py` (extract `cache_path(project: Project) -> Path`, used by `resolve`), `prosefix/cli.py`. Test `tests/test_cli.py`.
 
 - [ ] **Tests:** three decisions (an option, `"KEEP"`, `{"text": …}`) across a project and a loose note → `{"written": 3, "caches": [project cache, user cache]}`, exit 0; entries have `decided_by == "user"`. Malformed input (not JSON, no `decisions`, a decision without `key`, a bad `choice`) → `{"error": …}`, exit 2, nothing written. Round trip: `--json` → `--decide` the question's key → `--json --llm cached` applies the answer and no longer asks.
-- [ ] **Implement:** validate everything first, then `Cache.put_user` per decision and save each cache once.
+- [ ] **Implement:** validate everything first, then `Cache.put_user(key, choice, word)` per decision and save each cache once. A decision may carry optional `word` (string) and `options` (list of strings); the entry also gets `options`, `path` (the resolved note path) and `pending: true`.
+- [ ] **Carry-over** (contract: "an answer in one batch can change the sentence of another question"). `engine.process` gains `path: Path | None = None` (the note's resolved lookup path; the CLI passes it). `SharedCache.get` records every key it is asked for. After a full result, a pending user entry for this path is cleared (`pending` removed) when its key was looked up. One whose key was not looked up is carried over to the single open question in the result with the same `word` and `options` and no user entry: `put_user(new_key, choice, word)` with the same `options` and `path`, and the old entry's `pending` removed. If anything was carried over, `process` runs again on the same text; it stops when nothing is carried over. No match, or more than one, leaves the answer pending and the question open. An answer without `word` and `options` is never carried over.
+- [ ] **Carry-over test:** two questions in one sentence (one from stylefix, one from proofix, so that answering the first changes the second's key), both answered in one `--decide` batch with `word` and `options`; the `--json --llm cached` run applies both and reports neither. A second test: an answered question whose word appears in another open question elsewhere in the note is not carried over to it.
 - [ ] Commit.
 
 ### Task 9: Pins, docs, version
