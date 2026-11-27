@@ -389,9 +389,10 @@ def _main(argv=None) -> int:
             _err(str(e))
             return 2
     mode = "off" if (args.no_cache or args.llm == "none") else "replay" if args.llm == "cached" else "use"
-    # --json and --json-lines ask about ambiguous items even without a model, so the
-    # plain run and the --llm cached run report the same questions
-    replay = args.llm == "cached" or args.json or args.json_lines
+    # Ask about ambiguous items, even without a model, whenever an answer can be stored.
+    # Every output mode then gives the same text, and the plain run and the --llm cached
+    # run ask the same questions. --llm none and --no-cache apply the rules' defaults.
+    replay = mode != "off"
 
     if args.require:
         t = tools.detect()

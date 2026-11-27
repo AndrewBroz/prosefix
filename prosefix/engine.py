@@ -253,6 +253,8 @@ def _one_question_each(review: list[ReviewItem]) -> list[ReviewItem]:
     out = []
     for i in review:
         if i.options:
+            # a question whose offsets were dropped (_unplaced) is matched by key only;
+            # that happens only when MAX_RUNS stops the runs early
             marks = {("key", i.key)} | ({("span", i.start, i.end)} if i.start is not None else set())
             if marks & seen:
                 continue

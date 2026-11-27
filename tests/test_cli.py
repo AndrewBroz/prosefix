@@ -611,7 +611,7 @@ def _questions(entry):
 def test_json_question_offsets_point_into_output(tmp_path, capsys):
     p = tmp_path / "n.md"
     p.write_text(QUESTION_NOTE)
-    assert main([str(p), "--json", "--target", "uk", "--llm", "none"]) == 0
+    assert main([str(p), "--json", "--target", "uk", "--llm", "cached"]) == 0
     [f] = json.loads(capsys.readouterr().out)["files"]
     [q] = [q for q in _questions(f) if q["check"] == "ambiguous"]
     units = f["output"].encode("utf-16-le")
@@ -622,7 +622,7 @@ def test_json_question_offsets_point_into_output(tmp_path, capsys):
     assert all("key" not in i and "start" not in i for i in f["review"] if "options" not in i)
 
     p.write_text(f["output"])
-    main([str(p), "--json", "--target", "uk", "--llm", "none"])
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
     [again] = json.loads(capsys.readouterr().out)["files"]
     assert again["status"] == "unchanged"
     assert sorted(q["key"] for q in _questions(again)) == sorted(q["key"] for q in _questions(f))
@@ -658,6 +658,9 @@ def test_users_answer_is_labelled_user(tmp_path, capsys):
     [c] = [c for c in f["changes"] if c["after"] == "metre"]
     assert (c["decided_by"], c["reason"]) == ("user", "your answer")
     assert q["key"] not in [x["key"] for x in _questions(f)]
+    main([str(p), "--changes", "--target", "uk", "--llm", "cached"])
+    [line] = [l for l in capsys.readouterr().err.splitlines() if "metre" in l]
+    assert "[stylefix ambiguous, user, your answer]" in line
 
 
 def _have_lt():
@@ -669,7 +672,7 @@ def test_json_question_asked_once_per_key(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")    # LanguageTool's command line reports "I has" twice
     p = tmp_path / "n.md"
     p.write_text("I has a apple and there going home.\n")
-    main([str(p), "--json", "--target", "us", "--llm", "none"])
+    main([str(p), "--json", "--target", "us", "--llm", "cached"])
     [f] = json.loads(capsys.readouterr().out)["files"]
     keys = [q["key"] for q in _questions(f)]
     assert keys and len(keys) == len(set(keys))
@@ -680,7 +683,25 @@ def test_json_question_asked_once_per_key(tmp_path, capsys, monkeypatch):
 def test_json_one_question_per_span_stylefix_first(tmp_path, capsys):
     p = tmp_path / "n.md"
     p.write_text("We need a license to practice here.\n")
-    main([str(p), "--json", "--target", "uk", "--llm", "none"])
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
     [f] = json.loads(capsys.readouterr().out)["files"]
-    on_license = [q for q in _questions(f) if f["output"][q["start"]:q["end"]] == "license"]
+    units = f["output"].encode("utf-16-le")
+    on_license = [q for q in _questions(f) if q.get("start") is not None
+                  and units[2 * q["start"]:2 * q["end"]].decode("utf-16-le") == "license"]
     assert [q["pass"] for q in on_license] == ["stylefix"]
+
+
+def test_json_output_is_what_a_write_gives(tmp_path, capsys):
+    # Without a model, a capitalised swap is a question when an answer can be stored,
+    # and is applied under --llm none. --json and a write agree in both cases.
+    p = tmp_path / "n.md"
+    outputs = {}
+    for llm in ("auto", "none"):
+        p.write_text("We like the Color of it.\n")
+        main([str(p), "--json", "--target", "uk", "--llm", llm])
+        [f] = json.loads(capsys.readouterr().out)["files"]
+        main([str(p), "--target", "uk", "--llm", llm, "-q"])
+        assert p.read_text() == f["output"]
+        outputs[llm] = (f["output"], [q["check"] for q in _questions(f)])
+    assert outputs == {"auto": ("We like the Color of it.\n", ["capitalized"]),
+                       "none": ("We like the Colour of it.\n", [])}
