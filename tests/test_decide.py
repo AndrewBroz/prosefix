@@ -1,0 +1,154 @@
+"""prosefix --decide: answers to questions, stored in the cache a note's path resolves to."""
+
+import io
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from prosefix.cli import main
+
+needs_vale = pytest.mark.skipif(not shutil.which("vale"), reason="needs vale (stylefix's ambiguous words)")
+needs_lt = pytest.mark.skipif(not (shutil.which("languagetool") or shutil.which("languagetool-commandline")),
+                              reason="needs languagetool")
+
+
+def decide(monkeypatch, capsys, doc) -> tuple[int, dict]:
+    monkeypatch.setattr("sys.stdin", io.StringIO(doc if isinstance(doc, str) else json.dumps(doc)))
+    code = main(["--decide"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def run_json(path: Path, capsys, *flags) -> dict:
+    main([str(path), "--json", "--target", "uk", "--llm", "cached", *flags])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    return f
+
+
+def questions(f: dict) -> list[dict]:
+    return [i for i in f["review"] if "options" in i]
+
+
+def word(f: dict, q: dict) -> str:
+    units = f["output"].encode("utf-16-le")           # offsets count UTF-16 code units
+    return units[2 * q["start"]:2 * q["end"]].decode("utf-16-le")
+
+
+def user_cache() -> Path:
+    return Path(os.environ["XDG_CACHE_HOME"]) / "prosefix" / "cache.json"
+
+
+def test_decisions_go_to_the_cache_each_path_resolves_to(tmp_path, monkeypatch, capsys):
+    proj = tmp_path / "vault"
+    proj.mkdir()
+    (proj / "prosefix.toml").write_text("")
+    loose = tmp_path / "loose" / "notes.md"
+    code, out = decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(proj / "essay.md"), "key": "k1", "choice": "licence",
+         "word": "license", "options": ["licence", "license"]},
+        {"path": str(proj / "essay.md"), "key": "k2", "choice": "KEEP"},
+        {"path": str(loose), "key": "k3", "choice": {"text": "licensed"}}]})
+    project_cache = proj.resolve() / ".prosefix" / "cache.json"
+    assert (code, out) == (0, {"written": 3, "caches": [str(project_cache), str(user_cache())]})
+    data = json.loads(project_cache.read_text())
+    assert data["k1"]["decided_by"] == "user" and data["k1"]["choice"] == "licence"
+    assert data["k1"]["word"] == "license" and data["k1"]["options"] == ["licence", "license"]
+    assert data["k1"]["path"] == str((proj / "essay.md").resolve()) and data["k1"]["pending"] is True
+    assert data["k2"]["choice"] == "KEEP" and "options" not in data["k2"]
+    [k3] = json.loads(user_cache().read_text()).values()
+    assert (k3["choice"], k3["decided_by"], k3["path"]) == ("licensed", "user", str(loose.resolve()))
+
+
+@pytest.mark.parametrize("doc", [
+    "not json",
+    "[]",
+    '{"answers": []}',
+    {"decisions": {}},
+    {"decisions": ["k"]},
+    {"decisions": [{"path": "/n.md", "choice": "a"}]},
+    {"decisions": [{"path": "", "key": "k", "choice": "a"}]},
+    {"decisions": [{"path": "/n.md", "key": 3, "choice": "a"}]},
+    {"decisions": [{"path": "/n.md", "key": "k", "choice": ""}]},
+    {"decisions": [{"path": "/n.md", "key": "k", "choice": ["a"]}]},
+    {"decisions": [{"path": "/n.md", "key": "k", "choice": {"text": ""}}]},
+    {"decisions": [{"path": "/n.md", "key": "k", "choice": "a", "word": 1}]},
+    {"decisions": [{"path": "/n.md", "key": "k", "choice": "a", "options": "a"}]},
+    {"decisions": [{"path": "/n.md", "key": "k", "choice": "a", "options": None}]},
+    {"decisions": [{"path": "/n.md", "key": "k", "choice": "a", "options": ["a", 2]}]},
+])
+def test_malformed_input_writes_nothing(tmp_path, monkeypatch, capsys, doc):
+    if isinstance(doc, dict) and isinstance(doc["decisions"], list):     # one good decision first
+        doc = {"decisions": [{"path": str(tmp_path / "a.md"), "key": "ok", "choice": "x"},
+                             *doc["decisions"]]}
+    code, out = decide(monkeypatch, capsys, doc)
+    assert code == 2 and list(out) == ["error"] and out["error"]
+    assert not user_cache().exists()
+
+
+def test_settings_error_is_reported(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text('cache = "../outside.json"\n')
+    code, out = decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(tmp_path / "n.md"), "key": "k", "choice": "a"}]})
+    assert code == 2 and "cache" in out["error"]
+
+
+@pytest.mark.parametrize("extra", [["n.md"], ["--json"], ["--json-lines"], ["--diff"], ["--check"]])
+def test_decide_takes_no_paths_or_output_mode(extra, capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--decide", *extra])
+    assert e.value.code == 2
+
+
+@needs_vale
+def test_round_trip(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("The meter is broken.\n")
+    [q] = [q for q in questions(run_json(p, capsys)) if q["check"] == "ambiguous"]
+    assert decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(p), "key": q["key"], "choice": "metre"}]})[0] == 0
+    f = run_json(p, capsys)
+    assert "The metre is broken." in f["output"]
+    assert q["key"] not in [x["key"] for x in questions(f)]
+
+
+@needs_vale
+@needs_lt
+def test_answer_carried_over_when_another_answer_changes_its_key(tmp_path, monkeypatch, capsys):
+    # Answering stylefix's "license" changes the sentence proofix sees, so the key
+    # of proofix's "has" question changes and its stored answer is not found.
+    monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("I has a license for the programme.\n")
+    f = run_json(p, capsys)
+    asked = {word(f, q): q for q in questions(f)}
+    answers = {"license": "licence", "has": "have"}
+    assert {asked[w]["pass"] for w in answers} == {"stylefix", "proofix"}
+    assert decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(p), "key": asked[w]["key"], "choice": c, "word": w, "options": asked[w]["options"]}
+        for w, c in answers.items()]})[0] == 0
+    f = run_json(p, capsys)
+    assert "I have a licence for the" in f["output"]
+    assert not {"license", "has", "have"} & {word(f, q) for q in questions(f)}
+    data = json.loads((tmp_path / ".prosefix" / "cache.json").read_text())
+    assert not [e for e in data.values() if e.get("pending")]
+
+
+@needs_vale
+def test_used_answer_is_not_carried_to_a_question_elsewhere(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("We need a license here.\n\nThe license is old.\n")
+    f = run_json(p, capsys)
+    first, second = [q for q in questions(f) if word(f, q) == "license"]
+    assert decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(p), "key": first["key"], "choice": "licence", "word": "license",
+         "options": first["options"]}]})[0] == 0
+    f = run_json(p, capsys)
+    assert f["output"] == "We need a licence here.\n\nThe license is old.\n"
+    assert [q["key"] for q in questions(f) if word(f, q) == "license"] == [second["key"]]
+    data = json.loads((tmp_path / ".prosefix" / "cache.json").read_text())
+    assert second["key"] not in data and "pending" not in data[first["key"]]

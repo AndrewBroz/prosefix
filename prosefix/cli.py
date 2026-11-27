@@ -15,11 +15,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
-from adjudicate import ConfigError, Skipped, check_endpoint, resolve_endpoint, run_setup
+from adjudicate import Cache, ConfigError, Skipped, check_endpoint, resolve_endpoint, run_setup
 from stylefix import styleguides
 
 from . import __version__, config, engine, jsonout, tools
-from .settings import PASSES, TIERS, Settings, SettingsError, find_project, resolve
+from .settings import PASSES, TIERS, Settings, SettingsError, cache_path, find_project, resolve
 
 SKIP_DIRS = {".git", ".obsidian", "node_modules"}
 EXTS = {".md", ".markdown"}
@@ -66,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--json-lines", action="store_true",
                    help="print one JSON object per file as each finishes, then a summary line; "
                         "write nothing")
+    p.add_argument("--decide", action="store_true",
+                   help="record answers to questions, read as JSON on stdin; prints JSON")
     p.add_argument("--strict", action="store_true", help="with --check, review items also fail")
     p.add_argument("--target", choices=["us", "uk"],
                    help="English variety (default: detected from each note's spelling; us if none)")
@@ -255,6 +257,57 @@ def _check_endpoint_json(args) -> int:
     return _print_json(result, 0 if result["ok"] else 1)
 
 
+def _decide() -> int:
+    """Stores the answers on stdin, each in the cache its note's path resolves to.
+    Every decision is checked before any is written."""
+    def error(msg: str) -> int:
+        return _print_json({"error": msg}, 2)
+
+    try:
+        doc = json.loads(_read_stdin())
+    except (ValueError, UnicodeDecodeError) as e:          # JSONDecodeError is a ValueError
+        return error(f"stdin is not JSON: {e}")
+    if not isinstance(doc, dict) or not isinstance(doc.get("decisions"), list):
+        return error('stdin must be a JSON object with a "decisions" list')
+    plan = []
+    for n, d in enumerate(doc["decisions"]):
+        where = f"decision {n}"
+        if not isinstance(d, dict):
+            return error(f"{where} is not an object")
+        for name in ("path", "key"):
+            if not isinstance(d.get(name), str) or not d[name]:
+                return error(f"{where}: {name} must be a non-empty string")
+        choice = d.get("choice")
+        if isinstance(choice, dict) and list(choice) == ["text"]:
+            choice = choice["text"]                    # free text is stored like an option
+        if not isinstance(choice, str) or not choice:
+            return error(f'{where}: choice must be a non-empty string or {{"text": non-empty string}}')
+        if not isinstance(d.get("word", ""), str):
+            return error(f"{where}: word must be a string")
+        options = d.get("options", [])
+        if not (isinstance(options, list) and all(isinstance(o, str) for o in options)):
+            return error(f"{where}: options must be a list of strings")
+        try:
+            cache = cache_path(find_project(Path(d["path"])))
+        except SettingsError as e:
+            return error(str(e))
+        extra = {"path": str(Path(d["path"]).resolve()), "pending": True}
+        if "options" in d:
+            extra["options"] = options
+        plan.append((cache.absolute(), d["key"], choice, d.get("word", ""), extra))
+    caches: dict[Path, Cache] = {}
+    for path, key, choice, word, extra in plan:
+        cache = caches.setdefault(path, Cache(path))
+        cache.put_user(key, choice, word)
+        cache.data[key].update(extra)
+    for cache in caches.values():
+        try:
+            cache.save()
+        except OSError as e:
+            return error(f"cannot save decisions to {cache.path}: {e.strerror or e}")
+    return _print_json({"written": len(plan), "caches": [str(p) for p in caches]})
+
+
 _CONTEXT = 12
 
 
@@ -361,6 +414,10 @@ def _main(argv=None) -> int:
         preset = "none" if args.llm in ("none", "cached") else args.llm
         return check_endpoint("prosefix", preset=preset, url=args.url, model=args.model,
                               timeout=args.timeout)
+    if args.decide:
+        if args.paths or args.json or args.json_lines or args.diff or args.check:
+            parser.error("--decide takes no paths and no --json, --json-lines, --diff or --check")
+        return _decide()
     if args.doctor and args.json:
         return _print_json(config.doctor(args.llm, args.url, args.model, args.timeout))
     if args.doctor:
@@ -455,8 +512,10 @@ def _main(argv=None) -> int:
         except SettingsError as e:
             return engine.FileResult(job.label, "error", str(e), settings, text or "", text or "")
         try:
+            # plain stdin has no path of its own, so its answers are never carried over
+            path = job.lookup.resolve() if job.path is not None or args.stdin_filename else None
             return engine.process(job.label, text, settings, ep, engine.caches_for(settings, mode), replay,
-                                  lt=runner)
+                                  lt=runner, path=path)
         except Exception as e:                               # one bad file must not sink the run
             msg = f"{type(e).__name__}: {e}"
             return engine.FileResult(job.label, "error", msg, settings, text, text)

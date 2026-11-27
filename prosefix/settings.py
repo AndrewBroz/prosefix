@@ -147,6 +147,24 @@ def _read_accept_file(project: Project, name: str) -> list[str]:
     return [l.strip() for l in lines if l.strip() and not l.strip().startswith("#")]
 
 
+def cache_path(project: Project) -> Path:
+    """The decision cache for files in `project`: its `cache` setting, else
+    .prosefix/cache.json at its root, else the user cache."""
+    if "cache" in project.values:
+        cache = _inside(project, "cache", project.values["cache"])
+        allowed = project.root
+    elif project.root:
+        cache, allowed = project.root / ".prosefix" / "cache.json", project.root
+    else:
+        allowed = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        cache = allowed / "prosefix" / "cache.json"
+    for f in (cache, cache.with_name("commas.json")):      # every file prosefix will write
+        if not f.resolve().is_relative_to(allowed.resolve()):
+            raise SettingsError(f"{project.source or 'settings'}: cache file {f} must be a path inside "
+                                f"{allowed}, not a link to {f.resolve()}")
+    return cache
+
+
 def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Settings:
     v: dict = {}
     v.update(project.values)
@@ -184,24 +202,9 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
         v["target"], detected = d.target or "us", (d.uk, d.us)
         source = "detected" if d.target else "default"
         convert = d.target is not None or d.uk + d.us == 0
-    if "cache" in v and project.root:
-        cache = _inside(project, "cache", v["cache"])
-        allowed = project.root
-    elif "cache" in v:                     # only from a flag or note: relative to the working directory
-        cache = Path.cwd() / v["cache"]
-        allowed = Path.cwd()
-    elif project.root:
-        cache, allowed = project.root / ".prosefix" / "cache.json", project.root
-    else:
-        allowed = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-        cache = allowed / "prosefix" / "cache.json"
-    for f in (cache, cache.with_name("commas.json")):      # every file prosefix will write
-        if not f.resolve().is_relative_to(allowed.resolve()):
-            raise SettingsError(f"{project.source or 'settings'}: cache file {f} must be a path inside "
-                                f"{allowed}, not a link to {f.resolve()}")
     return Settings(target=v["target"], style=v.get("style"),
                     only=tuple(v.get("only", PASSES)), skip=frozenset(v.get("skip", ())),
                     exclude=tuple(v.get("exclude", ())), accept=tuple(accept),
-                    cache=cache,
+                    cache=cache_path(project),
                     project=project.source, off=off, note=note,
                     target_source=source, detected=detected, variety_conversion=convert)

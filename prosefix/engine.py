@@ -42,11 +42,18 @@ class _Flushable:
 
 
 class SharedCache(_Flushable, Cache):
+    """Also records every key the libraries look up, for _carry_over. Workers share
+    the set; set.add is atomic, so it needs no lock."""
     _base = Cache
 
     def __init__(self, path):
         Cache.__init__(self, path)
         self._mark_clean()
+        self.looked_up: set[str] = set()
+
+    def get(self, k: str) -> dict | None:
+        self.looked_up.add(k)
+        return Cache.get(self, k)
 
 
 class SharedCommaCache(_Flushable, CommaCache):
@@ -199,7 +206,54 @@ class _Run:
 
 
 def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
-            replay: bool, parallel: int = 4, lt: LanguageToolRunner | None = None) -> FileResult:
+            replay: bool, parallel: int = 4, lt: LanguageToolRunner | None = None,
+            path: Path | None = None) -> FileResult:
+    """One file. `path` is the note's resolved path, which --decide stores with each
+    answer. With it, answers whose keys changed are carried over (see _carry_over)
+    and the file is processed again until none is."""
+    while True:
+        result = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
+        if not (path and isinstance(caches.cache, SharedCache) and _carry_over(result, path, caches.cache)):
+            return result
+
+
+def _carry_over(result: FileResult, path: Path, cache: SharedCache) -> bool:
+    """Moves an unused answer to the open question it most likely answers.
+
+    Keys hash the sentence, so one answer in a --decide batch can change the
+    sentence of another question, and so that question's key: its answer is
+    then never found. --decide marks each answer `pending`. An answer whose
+    key was looked up is no longer pending. One that was not is moved to the
+    single open question with the same word and options and no answer of its
+    own. Returns whether any answer was moved."""
+    note = str(path)
+    pending = [(k, e) for k, e in list(cache.data.items())
+               if e.get("pending") and e.get("path") == note and e.get("decided_by") == "user"]
+    unanswered = [q for q in result.review if q.options and q.start is not None
+                  and (cache.data.get(q.key) or {}).get("decided_by") != "user"]
+    moves = []
+    for k, e in pending:
+        if k in cache.looked_up:
+            del e["pending"]
+        elif e.get("word") and e.get("options"):
+            match = [q for q in unanswered if result.output[q.start:q.end] == e["word"]
+                     and list(q.options) == e["options"]]
+            if len(match) == 1:
+                moves.append((e, match[0]))
+    targets = [q.key for _, q in moves]
+    moved = False
+    for e, q in moves:
+        if targets.count(q.key) > 1:           # two answers for one question: neither is moved
+            continue
+        cache.put_user(q.key, e["choice"], e["word"])
+        cache.data[q.key].update(options=e["options"], path=note, pending=True)
+        del e["pending"]
+        moved = True
+    return moved
+
+
+def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
+             replay: bool, parallel: int, lt: LanguageToolRunner | None) -> FileResult:
     """One file. prosefix runs again on its own output until a run changes nothing,
     so `output` is settled: a run on it finds no changes and the same review items.
     The review items are that last run's, with offsets into output. If MAX_RUNS runs

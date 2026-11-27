@@ -302,7 +302,7 @@ def test_decisions_are_saved_when_the_run_is_interrupted(tmp_path):
     p = tmp_path / "n.md"
     p.write_text(DOC)
 
-    def process(label, text, settings, endpoint, caches, replay, parallel=4, lt=None):
+    def process(label, text, settings, endpoint, caches, replay, parallel=4, lt=None, path=None):
         caches.cache.data["k"] = {"word": "color", "choice": "colour"}     # a paid decision
         raise KeyboardInterrupt
     import unittest.mock
