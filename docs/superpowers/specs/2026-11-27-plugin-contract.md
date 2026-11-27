@@ -122,6 +122,8 @@ With `--key-stdin`, the first line of stdin is the API key. It is never echoed a
 
 It is non-interactive. It tests the endpoint, then, only if the test passes, writes prosefix's config file (`$XDG_CONFIG_HOME/prosefix/config.toml`, default `~/.config/prosefix/config.toml`) with mode 0600. A key from stdin goes into the file as `api_key`.
 
+Without `--key-stdin`, if `--url` equals the `url` already in prosefix's config file, the existing `api_key` is kept. The same holds for `--check-endpoint --url U` without a key, which uses the saved key for that URL. This exception to the rule that a layer naming a `url` drops the key of the layers below it lets the plugin change model in one click. A different `--url` without `--key-stdin` means no key.
+
 ```json
 {"ok":true,"written":"/Users/x/.config/prosefix/config.toml","url":"…","model":"…","error":null}
 ```
