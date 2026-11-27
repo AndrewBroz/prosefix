@@ -8,7 +8,8 @@ import os
 import shutil
 import signal
 import threading
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from adjudicate import Annotation, Cache, Change, ReviewItem, Skipped, compose, derive_changes
@@ -22,8 +23,11 @@ from .settings import FRONT, PROOF_TIERS, STYLE_TIERS, Settings
 
 
 class _Flushable:
-    """Written once, at the end of the run, and only if a decision was added:
-    preview modes and read-only projects never write an unchanged cache."""
+    """Written once, at the end of the run, and only if the data changed. A new
+    decision changes it. So does _carry_over or process, when they move, settle
+    or retire an answer from --decide; that happens in every output mode, --json,
+    --diff and --check included. Otherwise preview modes and read-only projects
+    never write the cache."""
 
     def _mark_clean(self):
         self._saved = copy.deepcopy(self.data)
@@ -42,11 +46,22 @@ class _Flushable:
 
 
 class SharedCache(_Flushable, Cache):
+    """Also records every key the libraries look up, for _carry_over. Workers share
+    the set; set.add is atomic, so it needs no lock.
+
+    The set covers every file of one invocation. A note with the same sentence
+    as an answered question in another note looks up its key, so _carry_over
+    treats that answer as used: it is retired, not moved."""
     _base = Cache
 
     def __init__(self, path):
         Cache.__init__(self, path)
         self._mark_clean()
+        self.looked_up: set[str] = set()
+
+    def get(self, k: str) -> dict | None:
+        self.looked_up.add(k)
+        return Cache.get(self, k)
 
 
 class SharedCommaCache(_Flushable, CommaCache):
@@ -183,13 +198,209 @@ class FileResult:
     skipped: list[Skipped] = field(default_factory=list)
 
 
+MAX_RUNS = 3          # a run's output almost always settles on the next run; 3 allows one more
+# Each carry-over repeat is a full run of the note. A live model can change the
+# text between repeats, so answers could keep moving; this stops it.
+MAX_CARRIES = 3
+
+
+@dataclass
+class _Run:
+    """One stylefix-then-proofix run over a body: text_in -> middle -> final."""
+    text_in: str
+    middle: str
+    first: list[Change]
+    final: str
+    second: list[Change]
+    review: list[ReviewItem]
+    skipped: list[Skipped]
+
+
 def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
-            replay: bool, parallel: int = 4, lt: LanguageToolRunner | None = None) -> FileResult:
+            replay: bool, parallel: int = 4, lt: LanguageToolRunner | None = None,
+            path: Path | None = None) -> FileResult:
+    """One file. `path` is the note's resolved path, which --decide stores with each
+    answer. With it, answers whose keys changed are carried over (see _carry_over)
+    and the file is processed again until none is, at most MAX_CARRIES times.
+    Then no answer for the note is pending: an answer gets one chance, so a
+    stale one never answers a question the user did not."""
+    carry = path is not None and isinstance(caches.cache, SharedCache)
+    used: list[dict] = []          # this call's applied answers, kept across its runs
+    before: set[str] | None = None
+    for carries in range(MAX_CARRIES + 1):
+        result, asked = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
+        before = asked if before is None else before
+        if not (carry and carries < MAX_CARRIES
+                and _carry_over(result, path, caches.cache, used, before)):
+            break
+    if carry:
+        note = str(path)
+        for e in caches.cache.data.copy().values():     # other workers add entries meanwhile
+            if e.get("pending") and e.get("path") == note:
+                del e["pending"]
+    return result
+
+
+def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[dict],
+                before: set[str]) -> bool:
+    """Moves an unused answer to the open question it most likely answers, and
+    settles the question an applied answer leaves behind.
+
+    Keys hash the sentence, so one answer in a --decide batch can change the
+    sentence of another question, and so that question's key: its answer is
+    then never found. --decide marks each answer `pending`. An answer whose
+    key was looked up is no longer pending. One that was not is moved to the
+    single open question with the same word and options and no answer of its
+    own.
+
+    An applied answer can leave a question about the word that replaced it
+    (UK "licence", options license/licence). That question is answered KEEP,
+    so later runs, whose keys differ again, do not ask it either. `used` holds
+    the answers applied so far in this process call: another answer applied
+    later can change that question's key again. Only a question the answer
+    raised is settled. `before` holds the question keys of the call's first
+    run: a question among them was open already.
+
+    Returns whether the cache changed, so the file must be processed again."""
+    note = str(path)
+    entries = cache.data.copy()            # other workers add entries meanwhile
+    pending = [(k, e) for k, e in entries.items()
+               if e.get("pending") and e.get("path") == note and e.get("decided_by") == "user"]
+    if not pending:
+        # A moved answer is pending, so the last call moved none: the text is as
+        # it was then and nothing is left to settle. A big cache costs one pass.
+        return False
+    unanswered = [q for q in result.review if q.options and q.start is not None
+                  and (entries.get(q.key) or {}).get("decided_by") != "user"]
+    moves = []
+    for k, e in pending:
+        if k in cache.looked_up:
+            del e["pending"]
+            used.append(e)
+        elif e.get("word") and e.get("options"):
+            match = [q for q in unanswered if result.output[q.start:q.end] == e["word"]
+                     and set(q.options) == set(e["options"])]
+            if len(match) == 1:
+                moves.append((e, match[0]))
+    settled = []
+    for e in used:
+        options = e.get("options") or []
+        # only an option that replaced the word: KEEP and free text are not options
+        if e["choice"] in options and e["choice"].lower() != e.get("word", "").lower():
+            settled += [(q, options) for q in unanswered
+                        if result.output[q.start:q.end].lower() == e["choice"].lower()
+                        and set(q.options) == set(options) and q.key not in before]
+    for q, options in settled:
+        cache.put_user(q.key, "KEEP", result.output[q.start:q.end])
+        cache.data[q.key].update(options=options, path=note)
+    targets = Counter(q.key for _, q in moves)
+    targets.update(q.key for q, _ in settled)
+    moved = False
+    for e, q in moves:
+        if targets[q.key] > 1:     # two answers for one question, or a question just settled
+            continue
+        cache.put_user(q.key, e["choice"], e["word"])
+        cache.data[q.key].update(options=e["options"], path=note, pending=True)
+        del e["pending"]
+        moved = True
+    return moved or bool(settled)
+
+
+def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
+             replay: bool, parallel: int,
+             lt: LanguageToolRunner | None) -> tuple[FileResult, set[str]]:
+    """One file, and the keys of the questions its first run asked.
+
+    prosefix runs again on its own output until a run changes nothing,
+    so `output` is settled: a run on it finds no changes and the same review items.
+    The review items are that last run's, with offsets into output. If MAX_RUNS runs
+    still change the text, the last run is dropped and its input is the output."""
     if settings.off:
-        return FileResult(label, "skipped", "prosefix: off", settings, text, text)
+        return FileResult(label, "skipped", "prosefix: off", settings, text, text), set()
     m = FRONT.match(text)
     head = m.group(0) if m else ""
     body = text[len(head):]
+    runs = [_run_once(body, settings, endpoint, caches, replay, parallel, lt)]
+    while runs[-1].final != runs[-1].text_in and len(runs) < MAX_RUNS:
+        runs.append(_run_once(runs[-1].final, settings, endpoint, caches, replay, parallel, lt))
+    settled = runs[-1]
+    applied = runs if settled.final == settled.text_in else runs[:-1]
+    stages: list[tuple[str, list[Change]]] = []
+    n_first = n_second = 0
+    for r in applied:
+        for c in r.first:
+            n_first += 1
+            c.id = f"s{n_first}"
+        for c in r.second:
+            n_second += 1
+            c.id = f"p{n_second}"
+        stages += [(r.text_in, r.first), (r.middle, r.second)]
+    changes = compose_stages(body, stages)
+    shift = len(head)
+    for c in changes:
+        c.start += shift
+        c.end += shift
+        if c.decided_by == "cache" and c.reason == "your answer":     # how the libraries mark a user's answer
+            c.decided_by = "user"
+    head_lines = head.count("\n")
+    review = [replace(i, line=i.line + head_lines) if i.start is None else
+              replace(i, line=i.line + head_lines, start=i.start + shift, end=i.end + shift)
+              for i in settled.review]
+    review.sort(key=lambda i: i.line)             # stable: each pass's order kept within a line
+    review = _one_question_each(review)
+    if settings.note:                  # prosefix's own note is about the front matter: line 1
+        review.insert(0, ReviewItem(1, "note", settings.note, "settings", "prosefix"))
+    skipped = list(dict.fromkeys(k for r in runs for k in r.skipped))
+    output = head + settled.text_in
+    return (FileResult(label, "changed" if output != text else "unchanged", None, settings,
+                       text, output, changes, review, skipped),
+            {i.key for i in runs[0].review if i.options})
+
+
+def _one_question_each(review: list[ReviewItem]) -> list[ReviewItem]:
+    """Drops a question (an item with options) whose key, or whose span, an earlier
+    question has. stylefix's items come first, so its question on a span wins over
+    proofix's; once it is answered, the next run asks the other if it still applies."""
+    seen: set = set()
+    out = []
+    for i in review:
+        if i.options:
+            # a question whose offsets were dropped (_unplaced) is matched by key only;
+            # that happens only when MAX_RUNS stops the runs early
+            marks = {("key", i.key)} | ({("span", i.start, i.end)} if i.start is not None else set())
+            if marks & seen:
+                continue
+            seen |= marks
+        out.append(i)
+    return out
+
+
+def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> list[Change]:
+    """Changes against original for a chain of stages. Each stage is (text before it,
+    its changes); a stage's text is the previous stage's output. Ids must be set and
+    unique. A change merged with earlier ones depends on all it supersedes, directly
+    or through another, so dropping a change and its dependents still applies."""
+    changes: list[Change] = []
+    for text_k, stage in stages:
+        if not stage:
+            continue
+        if not changes:                    # nothing before: the stage's changes are against original
+            changes = list(stage)
+            continue
+        gone = {d for c in changes for d in c.depends_on}
+        changes = ([c for c in changes if c.id in gone]
+                   + compose(original, text_k, [c for c in changes if c.id not in gone], stage))
+    deps = {c.id: c.depends_on for c in changes}
+    for c in changes:
+        closed = list(c.depends_on)
+        for d in closed:                   # grows while it is walked
+            closed += [e for e in deps.get(d, ()) if e not in closed]
+        c.depends_on = tuple(closed)
+    return changes
+
+
+def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: bool,
+              parallel: int, lt: LanguageToolRunner | None) -> _Run:
     style_accept, proof_accept = user_accept()
     style_accept += list(settings.accept)
     proof_accept |= {w.lower() for w in settings.accept}
@@ -225,7 +436,8 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
             lt.lost(server, e)                 # the server died mid-run: this file again, by command line
             r2 = proof.fix(middle, proof_opts, endpoint, caches.cache, caches.commas)
         final, second = r2.text, r2.changes
-        review += r2.review
+        # proofix's offsets are into middle: they hold for the body only if stylefix changed nothing
+        review += r2.review if middle == body else [_unplaced(i) for i in r2.review]
         skipped += r2.skipped
         if final != middle and "style" in settings.only:
             # proofix's output is styled again (hygiene can decode "&mdash;" into a dash
@@ -234,29 +446,18 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
             r3 = style.fix(final, style_opts, endpoint, caches.cache)
             if r3.text != final:
                 seen = {(i.kind, i.message, i.check) for i in review}
-                review += [i for i in _style_review(r3.review, settings)
+                review += [_unplaced(i) for i in _style_review(r3.review, settings)
                            if (i.kind, i.message, i.check) not in seen]
                 skipped += [k for k in r3.skipped if k not in skipped]
                 second = _second_pass(middle, r3.text, [("proofix", c) for c in r2.changes]
                                       + [("stylefix", c) for c in r3.changes])
                 final = r3.text
-    for n, c in enumerate(first, 1):
-        c.id = f"s{n}"
-    for n, c in enumerate(second, 1):
-        c.id = f"p{n}"
-    changes = compose(body, middle, first, second)
-    shift = len(head)
-    for c in changes:
-        c.start += shift
-        c.end += shift
-    head_lines = head.count("\n")
-    review = [ReviewItem(i.line + head_lines, i.kind, i.message, i.check, i.pass_) for i in review]
-    review.sort(key=lambda i: i.line)             # stable: each pass's order kept within a line
-    if settings.note:                  # prosefix's own note is about the front matter: line 1
-        review.insert(0, ReviewItem(1, "note", settings.note, "settings", "prosefix"))
-    output = head + final
-    return FileResult(label, "changed" if output != text else "unchanged", None, settings,
-                      text, output, changes, review, skipped)
+    return _Run(body, middle, first, final, second, review, skipped)
+
+
+def _unplaced(item: ReviewItem) -> ReviewItem:
+    """The item without offsets: they point into a text other than the run's body."""
+    return replace(item, start=None, end=None)
 
 
 VARIETY_TIERS = frozenset({"variety", "ambiguous"})

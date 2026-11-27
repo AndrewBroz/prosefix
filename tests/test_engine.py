@@ -450,3 +450,82 @@ def test_model_removed_double_is_labelled_by_the_model(monkeypatch):
     assert r.output == "How do you know that is wrong?\n"
     [c] = r.changes
     assert (c.pass_, c.check, c.decided_by, c.reason) == ("proofix", "adjudicated", "model", "one copy")
+
+
+def _scripted_runs(monkeypatch, script):
+    """Replace one run with a script: text in -> (middle, final). Each run reports
+    one review item naming its input, and the same skipped tool."""
+    from adjudicate import ReviewItem, Skipped, derive_changes
+    calls = []
+
+    def run_once(body, *args):
+        calls.append(body)
+        middle, final = script.get(body, (body, body))
+        first, second = derive_changes(body, middle), derive_changes(middle, final)
+        for c in first:
+            c.pass_ = "stylefix"
+        for c in second:
+            c.pass_ = "proofix"
+        return engine._Run(body, middle, first, final, second,
+                           [ReviewItem(1, "alert", f"seen {body!r}")], [Skipped("vale", "absent", "-")])
+    monkeypatch.setattr(engine, "_run_once", run_once)
+    return calls
+
+
+def test_output_is_settled(monkeypatch):
+    # run 1 changes two words; run 2 changes one of them again, in both of its stages
+    calls = _scripted_runs(monkeypatch, {"One two three.\n": ("One 2 three.\n", "One 2 3.\n"),
+                                         "One 2 3.\n": ("One II 3.\n", "One ii 3.\n")})
+    s = Settings(target="uk")
+    caches = engine.caches_for(s, "off")
+    text = "---\ntitle: t\n---\nOne two three.\n"
+    r = engine.process("t.md", text, s, None, caches, replay=False)
+    assert r.output == "---\ntitle: t\n---\nOne ii 3.\n" and len(calls) == 3
+    again = engine.process("t.md", r.output, s, None, caches, replay=False)
+    assert again.status == "unchanged" and again.output == r.output
+    assert [(i.line, i.message) for i in again.review] == [(i.line, i.message) for i in r.review]
+    assert [i.message for i in r.review] == ["seen 'One ii 3.\\n'"]
+    assert r.review[0].line == 4                                 # after the front matter
+    assert r.skipped == again.skipped and len(r.skipped) == 1
+    assert apply_changes(text, r.changes) == r.output
+    assert len({c.id for c in r.changes}) == len(r.changes)
+    ids = {c.after: c.id for c in r.changes}
+    assert [c.id for c in r.changes] == ["s1", "p1", "s2", "p2"]
+    assert set(r.changes[3].depends_on) == {"s1", "s2"}          # closed through s2
+    drop = ids["2"]                    # the first-run change, and everything resting on it
+    keep = [c for c in r.changes if c.id != drop and drop not in c.depends_on]
+    assert apply_changes(text, keep) == "---\ntitle: t\n---\nOne two 3.\n"
+
+
+def test_settling_stops_when_runs_never_converge(monkeypatch):
+    calls = _scripted_runs(monkeypatch, {"x a\n": ("x b\n", "x b\n"), "x b\n": ("x c\n", "x c\n"),
+                                         "x c\n": ("x a\n", "x a\n")})
+    s = Settings(target="uk")
+    text = "x a\n"
+    r = engine.process("t.md", text, s, None, engine.caches_for(s, "off"), replay=False)
+    assert len(calls) == engine.MAX_RUNS
+    assert r.output == "x c\n"                     # the input of the last run, which is dropped
+    assert apply_changes(text, r.changes) == r.output
+    assert [i.message for i in r.review] == ["seen 'x c\\n'"]
+
+
+def test_one_run_composes_as_before():
+    from adjudicate import Change, compose
+    first = [Change(4, 7, "two", "2", id="s1")]
+    second = [Change(4, 5, "2", "II", id="p1"), Change(6, 11, "three", "3", id="p2")]
+    want = compose("One two three.", "One 2 three.", first, second)
+    first = [Change(4, 7, "two", "2", id="s1")]
+    second = [Change(4, 5, "2", "II", id="p1"), Change(6, 11, "three", "3", id="p2")]
+    assert engine.compose_stages("One two three.", [("One two three.", first),
+                                                    ("One 2 three.", second)]) == want
+
+
+def test_carry_over_stops_after_max_carries(tmp_path, monkeypatch):
+    s = Settings(target="uk", only=("style",), cache=tmp_path / "cache.json")
+    caches = engine.caches_for(s, "use")
+    caches.cache.data["k"] = {"choice": "a", "decided_by": "user", "path": str(tmp_path / "n.md"),
+                              "pending": True}
+    calls = []
+    monkeypatch.setattr(engine, "_carry_over", lambda *a: calls.append(1) or True)
+    engine.process("n.md", "Text.\n", s, None, caches, False, path=tmp_path / "n.md")
+    assert len(calls) == engine.MAX_CARRIES and "pending" not in caches.cache.data["k"]

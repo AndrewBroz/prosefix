@@ -11,15 +11,15 @@ import os
 import re
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
-from adjudicate import ConfigError, Skipped, check_endpoint, resolve_endpoint, run_setup
+from adjudicate import Cache, ConfigError, Skipped, check_endpoint, resolve_endpoint, run_setup
 from stylefix import styleguides
 
-from . import __version__, engine, jsonout, tools
-from .settings import PASSES, TIERS, Settings, SettingsError, find_project, resolve
+from . import __version__, config, engine, jsonout, tools
+from .settings import PASSES, TIERS, Settings, SettingsError, cache_path, find_project, resolve
 
 SKIP_DIRS = {".git", ".obsidian", "node_modules"}
 EXTS = {".md", ".markdown"}
@@ -63,6 +63,11 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--check", action="store_true",
                    help="write nothing; exit 1 if any file would change")
     m.add_argument("--json", action="store_true", help="print proposals as JSON (schema 1); write nothing")
+    m.add_argument("--json-lines", action="store_true",
+                   help="print one JSON object per file as each finishes, then a summary line; "
+                        "write nothing")
+    p.add_argument("--decide", action="store_true",
+                   help="record answers to questions, read as JSON on stdin; prints JSON")
     p.add_argument("--strict", action="store_true", help="with --check, review items also fail")
     p.add_argument("--target", choices=["us", "uk"],
                    help="English variety (default: detected from each note's spelling; us if none)")
@@ -76,6 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--url", metavar="URL", help="OpenAI-compatible base URL; overrides every configured url")
     p.add_argument("--model", metavar="NAME", help="model name at the endpoint")
     p.add_argument("--timeout", type=float, metavar="SEC", help="seconds per model request")
+    p.add_argument("--key-stdin", action="store_true",
+                   help="read the API key from the first line of stdin (with --check-endpoint or --setup)")
+    p.add_argument("--thinking-switch", action="store_true",
+                   help="with --setup --url: the server honours enable_thinking")
     p.add_argument("--no-cache", action="store_true", help="neither read nor write the decision cache")
     p.add_argument("--require", metavar="TOOL,...",
                    help="fail (exit 2) if any of vale, languagetool, typos, model is missing")
@@ -132,6 +141,12 @@ class Job:
     lookup: Path
     text: str | None = None
     error: str | None = None
+
+
+def _read_stdin() -> str:
+    """Stdin as UTF-8 text with its line endings kept, whatever the locale."""
+    buffer = getattr(sys.stdin, "buffer", None)
+    return buffer.read().decode("utf-8") if buffer else sys.stdin.read()
 
 
 def _walk(directory: Path):
@@ -211,9 +226,8 @@ def _doctor(args) -> int:
     t = tools.detect()
     for name, found in (("vale", t.vale), ("languagetool", t.languagetool), ("typos", t.typos)):
         print(f"{name:<13}" + (f"found    {found}" if found else f"missing  {tools.install_hint(name)}"))
-    preset = "none" if args.llm in ("none", "cached") else args.llm
-    check_endpoint("prosefix", out=sys.stdout, preset=preset, url=args.url, model=args.model,
-                   timeout=args.timeout)
+    check_endpoint("prosefix", out=sys.stdout, preset=config.preset(args.llm), url=args.url,
+                   model=args.model, timeout=args.timeout)
     try:
         src = find_project(Path.cwd()).source
     except SettingsError as e:
@@ -221,6 +235,77 @@ def _doctor(args) -> int:
     else:
         print(f"settings: {src or 'none (defaults)'}")
     return 0
+
+
+def _print_json(result: dict, code: int = 0) -> int:
+    json.dump(result, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return code
+
+
+def _check_endpoint_json(args) -> int:
+    key = config.read_key(sys.stdin) if args.key_stdin else None
+    try:
+        ep = config.endpoint_from_flags(args.llm, args.url, args.model, key, args.timeout)
+    except ConfigError as e:
+        return _print_json(config.failure(str(e)), 1)
+    if ep is None:
+        return _print_json(config.failure("no endpoint: nothing is configured and no local "
+                                          "Ollama with a model is running"), 1)
+    result = config.test_endpoint(ep)
+    return _print_json(result, 0 if result["ok"] else 1)
+
+
+def _decide() -> int:
+    """Stores the answers on stdin, each in the cache its note's path resolves to.
+    Every decision is checked before any is written."""
+    def error(msg: str) -> int:
+        return _print_json({"error": msg}, 2)
+
+    try:
+        doc = json.loads(_read_stdin())
+    except (ValueError, UnicodeDecodeError) as e:          # JSONDecodeError is a ValueError
+        return error(f"stdin is not JSON: {e}")
+    if not isinstance(doc, dict) or not isinstance(doc.get("decisions"), list):
+        return error('stdin must be a JSON object with a "decisions" list')
+    plan = []
+    for n, d in enumerate(doc["decisions"]):
+        where = f"decision {n}"
+        if not isinstance(d, dict):
+            return error(f"{where} is not an object")
+        for name in ("path", "key"):
+            if not isinstance(d.get(name), str) or not d[name]:
+                return error(f"{where}: {name} must be a non-empty string")
+        choice = d.get("choice")
+        if isinstance(choice, dict) and list(choice) == ["text"]:
+            choice = choice["text"]                    # free text is stored like an option
+        if not isinstance(choice, str) or not choice:
+            return error(f'{where}: choice must be a non-empty string or {{"text": non-empty string}}')
+        if not isinstance(d.get("word", ""), str):
+            return error(f"{where}: word must be a string")
+        options = d.get("options", [])
+        if not (isinstance(options, list) and all(isinstance(o, str) for o in options)):
+            return error(f"{where}: options must be a list of strings")
+        try:
+            cache = cache_path(find_project(Path(d["path"])))
+        except SettingsError as e:
+            return error(str(e))
+        extra = {"path": str(Path(d["path"]).resolve()), "pending": True}
+        if "options" in d:
+            extra["options"] = options
+        plan.append((cache.absolute(), d["key"], choice, d.get("word", ""), extra))
+    caches: dict[Path, Cache] = {}
+    for path, key, choice, word, extra in plan:
+        cache = caches.setdefault(path, Cache(path))
+        cache.put_user(key, choice, word)
+        cache.data[key].update(extra)
+    for cache in caches.values():
+        try:
+            cache.save()
+        except OSError as e:
+            return error(f"cannot save decisions to {cache.path}: {e.strerror or e}")
+    written = {(path, key) for path, key, *_ in plan}      # a key given twice is one entry
+    return _print_json({"written": len(written), "caches": [str(p) for p in caches]})
 
 
 _CONTEXT = 12
@@ -311,12 +396,33 @@ def _main(argv=None) -> int:
     _UMASK = _read_umask()
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.key_stdin and not (args.json and (args.check_endpoint or (args.setup and args.url))):
+        parser.error("--key-stdin needs --check-endpoint --json or --setup --url ... --json")
+    if args.thinking_switch and not (args.setup and args.url):
+        parser.error("--thinking-switch needs --setup --url")
+    if args.decide:
+        # --decide uses no other option: one given is a mistake, not ignored
+        given = [a.option_strings[0] if a.option_strings else "PATH" for a in parser._actions
+                 if a.dest not in ("help", "version", "decide")
+                 and getattr(args, a.dest) not in (a.default, [])]      # paths: [] when none
+        if given:
+            parser.error(f"--decide takes no other options or paths, not {given[0]}")
+        return _decide()
+    if args.setup and args.json != bool(args.url):
+        parser.error("--setup --url needs --json, and --setup --json needs --url")
+    if args.setup and args.json:
+        key = config.read_key(sys.stdin) if args.key_stdin else None
+        result = config.setup(args.url, args.model, key, args.thinking_switch, args.timeout)
+        return _print_json(result, 0 if result["ok"] else 1)
     if args.setup:
         return run_setup("prosefix")
+    if args.check_endpoint and args.json:
+        return _check_endpoint_json(args)
     if args.check_endpoint:
-        preset = "none" if args.llm in ("none", "cached") else args.llm
-        return check_endpoint("prosefix", preset=preset, url=args.url, model=args.model,
-                              timeout=args.timeout)
+        return check_endpoint("prosefix", preset=config.preset(args.llm), url=args.url,
+                              model=args.model, timeout=args.timeout)
+    if args.doctor and args.json:
+        return _print_json(config.doctor(args.llm, args.url, args.model, args.timeout))
     if args.doctor:
         return _doctor(args)
     if not args.paths:
@@ -345,7 +451,10 @@ def _main(argv=None) -> int:
             _err(str(e))
             return 2
     mode = "off" if (args.no_cache or args.llm == "none") else "replay" if args.llm == "cached" else "use"
-    replay = args.llm == "cached"
+    # Ask about ambiguous items, even without a model, whenever an answer can be stored.
+    # Every output mode then gives the same text, and the plain run and the --llm cached
+    # run ask the same questions. --llm none and --no-cache apply the rules' defaults.
+    replay = mode != "off"
 
     if args.require:
         t = tools.detect()
@@ -364,8 +473,11 @@ def _main(argv=None) -> int:
     for raw in args.paths:
         if raw == "-":
             label = str(args.stdin_filename) if args.stdin_filename else "-"
-            jobs.append(Job(label, None, args.stdin_filename or Path.cwd() / "stdin.md",
-                            text=sys.stdin.read()))
+            lookup = args.stdin_filename or Path.cwd() / "stdin.md"
+            try:
+                jobs.append(Job(label, None, lookup, text=_read_stdin()))
+            except UnicodeDecodeError as e:
+                jobs.append(Job(label, None, lookup, error=f"not UTF-8 text: {e.reason}"))
             continue
         p = Path(raw)
         if p.is_dir():
@@ -374,12 +486,16 @@ def _main(argv=None) -> int:
                     jobs.append(Job(str(f), f, f))
         elif p.is_file():
             jobs.append(Job(raw, p, p))
+        elif args.json_lines:               # reported in the file's own line
+            jobs.append(Job(raw, p, p, error="no such file"))
         else:
             _err(f"no such file: {raw}")
             failed = True
 
     def run(job: Job) -> engine.FileResult:
         text, settings = job.text, Settings()
+        if job.error:
+            return engine.FileResult(job.label, "error", job.error, settings, "", "")
         if job.path is None and args.stdin_filename and _is_excluded(job.lookup):
             src = find_project(job.lookup).source
             return engine.FileResult(job.label, "skipped", f"excluded by {src}", settings, text, text)
@@ -399,14 +515,17 @@ def _main(argv=None) -> int:
         except SettingsError as e:
             return engine.FileResult(job.label, "error", str(e), settings, text or "", text or "")
         try:
+            # plain stdin has no path of its own, so its answers are never carried over
+            path = job.lookup.resolve() if job.path is not None or args.stdin_filename else None
             return engine.process(job.label, text, settings, ep, engine.caches_for(settings, mode), replay,
-                                  lt=runner)
+                                  lt=runner, path=path)
         except Exception as e:                               # one bad file must not sink the run
             msg = f"{type(e).__name__}: {e}"
             return engine.FileResult(job.label, "error", msg, settings, text, text)
 
+    machine = args.json or args.json_lines        # nothing but JSON on stdout, no summary on stderr
     first_run = False
-    if not (args.quiet or args.json or args.diff or args.check or args.output) and jobs \
+    if not (args.quiet or machine or args.diff or args.check or args.output) and jobs \
             and all(j.path is not None for j in jobs):
         first_run = not _user_cache_dir().exists()
 
@@ -414,7 +533,13 @@ def _main(argv=None) -> int:
     try:
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             try:
-                results = list(pool.map(run, jobs))
+                if args.json_lines:
+                    futures = [pool.submit(run, j) for j in jobs]
+                    for done in as_completed(futures):
+                        print(jsonout.line(jsonout.file_entry(done.result()), "file"), flush=True)
+                    results = [f.result() for f in futures]     # back in job order, for --report
+                else:
+                    results = list(pool.map(run, jobs))
             except BaseException:     # Ctrl-C or a crash: files not yet started are not started
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
@@ -428,7 +553,7 @@ def _main(argv=None) -> int:
     for r in results:
         if r.status == "error":
             failed = True
-            if not args.json:
+            if not machine:
                 _err(f"{r.path}: {r.reason}")
 
     skipped: dict[str, Skipped] = {}
@@ -449,7 +574,7 @@ def _main(argv=None) -> int:
     missing = [s.fix.split()[-1] for s in skipped.values() if s.fix.startswith("brew install ")]
     missing.sort(key=lambda n: ("vale", "languagetool", "typos-cli").index(n)
                  if n in ("vale", "languagetool", "typos-cli") else 9)
-    if not (args.quiet or args.json):
+    if not (args.quiet or machine):
         if missing == ["typos-cli"]:
             _err("known-misspelling fixes need typos \u2014 brew install typos-cli")
         elif missing:
@@ -469,6 +594,7 @@ def _main(argv=None) -> int:
                 print(line, file=sys.stderr)
             for i in _shown_review(r):
                 print(_review_line(r.path, i), file=sys.stderr)
+    report_failed = False
     if args.report:
         try:
             with open(args.report, "w", encoding="utf-8") as fh:
@@ -483,9 +609,12 @@ def _main(argv=None) -> int:
                     fh.write("\n")
         except OSError as e:
             _err(f"{args.report}: cannot write report: {e.strerror or e}")
-            failed = True
+            failed = report_failed = True
 
     n_changes = sum(len(r.changes) for r in changed)
+    if args.json_lines:
+        print(jsonout.line(jsonout.summary(ep, skipped_list), "summary"), flush=True)
+        return 2 if report_failed else 0      # a file's failure is in its line
     if args.json:
         json.dump(jsonout.document(results, ep, skipped_list), sys.stdout, ensure_ascii=False, indent=1)
         sys.stdout.write("\n")
@@ -507,7 +636,7 @@ def _main(argv=None) -> int:
     else:
         for job, r in zip(jobs, results):
             if job.path is None:                       # stdin filter: always emit text, even on error
-                sys.stdout.write(r.output if r.status != "error" else job.text)
+                sys.stdout.write(r.output if r.status != "error" else job.text or "")
                 continue
             if r.status == "error" or not (args.output or r.status == "changed"):
                 continue

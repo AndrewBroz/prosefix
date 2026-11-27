@@ -1,12 +1,14 @@
+import hashlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
 
 from adjudicate import Change, apply_changes
-from prosefix import jsonout
+from prosefix import __version__, jsonout
 from prosefix.cli import main
 
 DOC = 'The color of the program is "important" -- really.\n'
@@ -300,7 +302,7 @@ def test_decisions_are_saved_when_the_run_is_interrupted(tmp_path):
     p = tmp_path / "n.md"
     p.write_text(DOC)
 
-    def process(label, text, settings, endpoint, caches, replay, parallel=4, lt=None):
+    def process(label, text, settings, endpoint, caches, replay, parallel=4, lt=None, path=None):
         caches.cache.data["k"] = {"word": "color", "choice": "colour"}     # a paid decision
         raise KeyboardInterrupt
     import unittest.mock
@@ -522,3 +524,225 @@ def test_review_items_sorted_by_line(monkeypatch):
     lines = [i.line for i in r.review]
     assert lines == sorted(lines) and [i.message for i in r.review][:3] == [
         "proof on 1", "proof on 2", "style on 3"]
+
+
+def test_json_input_sha256(note, capsys):
+    main([str(note), "--json", "--llm", "none"])
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["input_sha256"] == hashlib.sha256(note.read_bytes()).hexdigest()
+
+
+def test_json_stdin_keeps_crlf_and_hashes_bytes(monkeypatch, capsys):
+    raw = b"a\r\nb\r\n"
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="ascii"))
+    main(["-", "--json", "--llm", "none"])
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["input_sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+def test_json_error_entry_has_no_input_sha256(tmp_path, capsys):
+    p = tmp_path / "bad.md"
+    p.write_bytes(b"\xff\xfe bad")
+    main([str(p), "--json", "--llm", "none"])
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["status"] == "error" and "input_sha256" not in f
+
+
+def test_stdin_not_utf8_is_an_error_result(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"\xff\xfe"), encoding="ascii"))
+    assert main(["-", "--json", "--llm", "none"]) == 2
+    f = json.loads(capsys.readouterr().out)["files"][0]
+    assert f["status"] == "error" and f["reason"].startswith("not UTF-8 text")
+
+
+def _lines(capsys):
+    return [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+
+
+def test_json_lines_one_line_per_file_then_summary(tmp_path, capsys):
+    paths = []
+    for name in "ab":
+        p = tmp_path / f"{name}.md"
+        p.write_text(DOC)
+        paths.append(str(p))
+    assert main([*paths, "--json-lines", "--llm", "none"]) == 0
+    *files, last = _lines(capsys)
+    assert len(files) == 2 and all(f["type"] == "file" for f in files)
+    assert sorted(f["path"] for f in files) == sorted(paths)
+    assert last["type"] == "summary" and last["schema"] == 1 and last["prosefix"] == __version__
+    assert all(Path(p).read_text() == DOC for p in paths)
+
+
+def test_json_lines_missing_path_is_an_error_line(note, tmp_path, capsys):
+    gone = str(tmp_path / "gone.md")
+    assert main([str(note), gone, "--json-lines", "--llm", "none"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    lines = [json.loads(x) for x in captured.out.splitlines()]
+    [err] = [x for x in lines if x.get("path") == gone]
+    assert list(err) == ["type", "path", "status", "reason", "settings"]
+    assert err["status"] == "error" and err["reason"] == "no such file"
+
+
+def test_json_lines_stdin(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(DOC.encode()), encoding="utf-8"))
+    assert main(["-", "--stdin-filename", "x.md", "--json-lines", "--llm", "none"]) == 0
+    f, last = _lines(capsys)
+    assert f["type"] == "file" and f["path"] == "x.md" and last["type"] == "summary"
+
+
+def test_json_lines_report_keeps_the_order_of_the_paths(tmp_path, capsys, monkeypatch):
+    import threading
+    from prosefix import engine
+    process, b_done = engine.process, threading.Event()
+
+    def b_first(label, *a, **kw):                  # a finishes only after b
+        if label.endswith("a.md"):
+            b_done.wait(5)
+        result = process(label, *a, **kw)
+        if label.endswith("b.md"):
+            b_done.set()
+        return result
+
+    monkeypatch.setattr(engine, "process", b_first)
+    paths = []
+    for name in "ab":
+        (tmp_path / f"{name}.md").write_text(DOC)
+        paths.append(str(tmp_path / f"{name}.md"))
+    report = tmp_path / "r.md"
+    assert main([*paths, "--json-lines", "--llm", "none", "-j", "2", "--report", str(report)]) == 0
+    assert [f.get("path") for f in _lines(capsys)][:2] == paths[::-1]
+    assert [line[3:] for line in report.read_text().splitlines() if line.startswith("## ")] == paths
+
+
+def test_json_lines_unwritable_report_exits_2(note, tmp_path, capsys):
+    assert main([str(note), "--json-lines", "--llm", "none",
+                 "--report", str(tmp_path / "no" / "r.md")]) == 2
+    captured = capsys.readouterr()
+    assert "cannot write report" in captured.err
+    assert [x["type"] for x in map(json.loads, captured.out.splitlines())] == ["file", "summary"]
+
+
+def test_json_lines_excludes_other_output_modes(note):
+    with pytest.raises(SystemExit) as e:
+        main([str(note), "--json-lines", "--diff"])
+    assert e.value.code == 2
+
+
+# Questions: review items with options -----------------------------------------------------
+
+needs_vale = pytest.mark.skipif(not shutil.which("vale"), reason="needs vale (stylefix's ambiguous words)")
+QUESTION_NOTE = "---\ntitle: Gauges\n---\n\U0001F600 The meter is broken.\n"
+
+
+def _questions(entry):
+    return [i for i in entry["review"] if "options" in i]
+
+
+@needs_vale
+def test_json_question_offsets_point_into_output(tmp_path, capsys):
+    p = tmp_path / "n.md"
+    p.write_text(QUESTION_NOTE)
+    assert main([str(p), "--json", "--target", "uk", "--llm", "cached"]) == 0
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    [q] = [q for q in _questions(f) if q["check"] == "ambiguous"]
+    units = f["output"].encode("utf-16-le")
+    assert units[2 * q["start"]:2 * q["end"]].decode("utf-16-le") == "meter"
+    assert set(q["options"]) == {"metre", "meter"} and q["suggestion"] is None
+    assert len(q["key"]) == 24 and int(q["key"], 16) >= 0
+    assert list(q)[:5] == ["pass", "line", "kind", "check", "message"]
+    assert q["explain"] and list(q)[-3:] == ["reason", "explain", "key"]
+    assert all("key" not in i and "start" not in i for i in f["review"] if "options" not in i)
+
+    p.write_text(f["output"])
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
+    [again] = json.loads(capsys.readouterr().out)["files"]
+    assert again["status"] == "unchanged"
+    assert sorted(q["key"] for q in _questions(again)) == sorted(q["key"] for q in _questions(f))
+
+
+def test_json_question_without_explain_leaves_it_out():
+    from adjudicate import ReviewItem
+    item = ReviewItem(1, "question", "Which?", check="c", pass_="stylefix", start=0, end=1,
+                      options=("a", "b"), key="k", explain="")
+    q = jsonout._review_item(item, jsonout.utf16_offsets("a"))
+    assert "explain" not in q and list(q)[-2:] == ["reason", "key"]
+
+
+@needs_vale
+def test_json_plain_and_cached_runs_ask_the_same_questions(tmp_path, capsys):
+    p = tmp_path / "n.md"
+    p.write_text(QUESTION_NOTE)
+    keys = []
+    for llm in ([], ["--llm", "cached"]):
+        main([str(p), "--json", "--target", "uk", *llm])
+        [f] = json.loads(capsys.readouterr().out)["files"]
+        keys.append(sorted(q["key"] for q in _questions(f)))
+    assert keys[0] and keys[0] == keys[1]
+
+
+@needs_vale
+def test_users_answer_is_labelled_user(tmp_path, capsys):
+    from adjudicate import Cache
+    (tmp_path / "prosefix.toml").write_text("")         # the project cache: .prosefix/cache.json
+    p = tmp_path / "n.md"
+    p.write_text(QUESTION_NOTE)
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    [q] = [q for q in _questions(f) if q["check"] == "ambiguous"]
+    cache = Cache(tmp_path / ".prosefix" / "cache.json")
+    cache.put_user(q["key"], "metre")
+    cache.save()
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    assert "The metre is broken." in f["output"]
+    [c] = [c for c in f["changes"] if c["after"] == "metre"]
+    assert (c["decided_by"], c["reason"]) == ("user", "your answer")
+    assert q["key"] not in [x["key"] for x in _questions(f)]
+    main([str(p), "--changes", "--target", "uk", "--llm", "cached"])
+    [line] = [l for l in capsys.readouterr().err.splitlines() if "metre" in l]
+    assert "[stylefix ambiguous, user, your answer]" in line
+
+
+def _have_lt():
+    return shutil.which("languagetool") or shutil.which("languagetool-commandline")
+
+
+@pytest.mark.skipif(not _have_lt(), reason="needs languagetool")
+def test_json_question_asked_once_per_key(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")    # LanguageTool's command line reports "I has" twice
+    p = tmp_path / "n.md"
+    p.write_text("I has a apple and there going home.\n")
+    main([str(p), "--json", "--target", "us", "--llm", "cached"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    keys = [q["key"] for q in _questions(f)]
+    assert keys and len(keys) == len(set(keys))
+
+
+@needs_vale
+@pytest.mark.skipif(not _have_lt(), reason="needs languagetool")
+def test_json_one_question_per_span_stylefix_first(tmp_path, capsys):
+    p = tmp_path / "n.md"
+    p.write_text("We need a license to practice here.\n")
+    main([str(p), "--json", "--target", "uk", "--llm", "cached"])
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    units = f["output"].encode("utf-16-le")
+    on_license = [q for q in _questions(f) if q.get("start") is not None
+                  and units[2 * q["start"]:2 * q["end"]].decode("utf-16-le") == "license"]
+    assert [q["pass"] for q in on_license] == ["stylefix"]
+
+
+def test_json_output_is_what_a_write_gives(tmp_path, capsys):
+    # Without a model, a capitalised swap is a question when an answer can be stored,
+    # and is applied under --llm none. --json and a write agree in both cases.
+    p = tmp_path / "n.md"
+    outputs = {}
+    for llm in ("auto", "none"):
+        p.write_text("We like the Color of it.\n")
+        main([str(p), "--json", "--target", "uk", "--llm", llm])
+        [f] = json.loads(capsys.readouterr().out)["files"]
+        main([str(p), "--target", "uk", "--llm", llm, "-q"])
+        assert p.read_text() == f["output"]
+        outputs[llm] = (f["output"], [q["check"] for q in _questions(f)])
+    assert outputs == {"auto": ("We like the Color of it.\n", ["capitalized"]),
+                       "none": ("We like the Colour of it.\n", [])}

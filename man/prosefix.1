@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "October 2026" "prosefix 0.2.0" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.3.0" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -125,12 +125,27 @@ Write nothing. List the files that would change and exit 1 if there are any. Doe
 Print the proposals as one JSON document (schema 1, see
 .BR JSON )
 and write nothing.
+.TP
+.B \-\-json\-lines
+Print one JSON object per file as each finishes, then a summary line, and write nothing
+(see
+.BR JSON ).
+The exit status is 0 even when a file has an error.
 .PP
 .BR \-\-diff ,
-.B \-\-check
-and
+.B \-\-check ,
 .B \-\-json
+and
+.B \-\-json\-lines
 exclude one another.
+.TP
+.B \-\-decide
+Record answers to questions, read as JSON on standard input, and print JSON
+(see
+.BR ANSWERS ).
+It takes no other options and no
+.I PATH
+arguments.
 .TP
 .B \-\-strict
 With
@@ -166,7 +181,8 @@ local Ollama.
 apply decisions already in the cache and never contact a model; items not in
 the cache are left as written and reported.
 .B none:
-rules only; the cache is ignored.
+rules only; the cache is neither read nor written, so nothing is asked (see
+.BR "REVIEW ITEMS" ).
 .TP
 .B \-\-url \fIURL\fR
 OpenAI-compatible base URL. Overrides every configured url; see
@@ -179,7 +195,9 @@ Model name at the endpoint.
 Seconds per model request.
 .TP
 .B \-\-no\-cache
-Neither read nor write the decision cache.
+Neither read nor write the decision cache. As with
+.BR "\-\-llm none" ,
+nothing is asked without a model.
 .TP
 .B \-\-require \fITOOL\fR,...
 Exit 2 if any of
@@ -215,10 +233,31 @@ prosefix).
 .B \-\-check\-endpoint
 Show the endpoint prosefix would use, where each setting came from, and test it.
 .TP
+.B \-\-key\-stdin
+Read the API key from the first line of standard input. Valid only with
+.B \-\-check\-endpoint \-\-json
+or
+.BR "\-\-setup \-\-url" " ... " \-\-json .
+The key is never printed.
+.TP
+.B \-\-thinking\-switch
+With
+.BR "\-\-setup \-\-url" :
+the server honours enable_thinking. Valid only there.
+.TP
 .B \-\-doctor
 Show which of Vale, LanguageTool and typos were found (or are missing, with the
 command to install them), the endpoint check, and the settings file that
 applies to the current directory. Exit 0.
+.PP
+.B \-\-json
+with
+.BR \-\-doctor ,
+.B \-\-check\-endpoint
+or
+.B \-\-setup \-\-url
+prints one JSON object instead; see
+.BR "SETUP AS JSON" .
 .TP
 .B \-\-version
 Print the version and exit.
@@ -319,6 +358,27 @@ prints them after each file's changes, and
 writes them to its file.
 .B \-q
 prints none.
+.PP
+A review item with options is a
+.BR question :
+.B \-\-json
+and
+.B \-\-json\-lines
+give its options and the key that
+.B \-\-decide
+takes. Without a model, prosefix asks a question whenever it can store the
+answer, that is, whenever it uses a decision cache. It then asks about items
+that need judgement but have a likely answer: a capitalised swap (Color to
+Colour), a serial comma, a number the guide may spell out, an abbreviation
+that may end a sentence, and a comma or full stop at a closing quote. The
+text is left as written.
+.B "\-\-llm none"
+and
+.B \-\-no\-cache
+store nothing, so they do not ask: they apply the capitalised swap and list
+the others as plain review items. Before 0.3.0, only
+.B "\-\-llm cached"
+asked.
 .PP
 The per-file and total lines go to standard output when the files are on
 disk, and to standard error when standard input is read (standard output then
@@ -488,17 +548,19 @@ Open, hyphenated or closed compounds. A model.
 Comma placement. A model.
 .PP
 With no model, the stylefix and proofix decisions that need one are not made
-and are reported as undecided; rule-based tiers still run.
+and are reported as undecided; rule-based tiers still run. See
+.B "REVIEW ITEMS"
+for the items that become questions.
 .SH JSON
 .B \-\-json
 prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.2.0",
+{"schema": 1, "prosefix": "0.3.0",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
- "files": [{"path", "status", "reason", "settings",
+ "files": [{"path", "status", "reason", "settings", "input_sha256",
             "changes": [...], "review": [...], "output"}]}
 .fi
 .RE
@@ -509,13 +571,17 @@ is
 .BR unchanged ,
 .B skipped
 or
-.B error
-(an error carries a
+.BR error .
 .B reason
-and no
-.B changes
-or
-.BR output ).
+says why a file was skipped or failed, and is null otherwise. A file with
+status
+.B error
+has only
+.BR path ,
+.BR status ,
+.B reason
+and
+.BR settings .
 .B settings
 holds
 .BR target ,
@@ -529,6 +595,10 @@ and
 when the note's spelling was counted, and
 .B variety_conversion
 (false) when no clear variety meant the variety spellings were left alone.
+.B input_sha256
+is the SHA\-256 of the input as UTF\-8, in hexadecimal, so a caller can tell
+whether the file changed after the run. Standard input is read as UTF\-8
+bytes with its line endings kept.
 Each change has
 .BR id " (s1... for stylefix, p1... for proofix),"
 .BR pass ,
@@ -539,15 +609,19 @@ Each change has
 .BR before ,
 .BR after ,
 .BR reason ,
-.BR decided_by " (rule, model or cache),"
+.BR decided_by " (rule, model, cache or user),"
 .B confidence
 and
 .BR depends_on .
+A change made from your answer has
+.B decided_by
+user and reason "your answer".
 .PP
+A change's
 .B start
 and
 .B end
-are offsets into the whole original file, front matter included, in
+are offsets into the whole input file, front matter included, in
 .B UTF\-16 code units
 (the unit JavaScript and CodeMirror use). A
 .B line
@@ -568,6 +642,20 @@ on, then splice the rest into the original in descending
 order. Valid selections are closed under
 .BR depends_on .
 .PP
+.B output
+is
+.BR settled .
+prosefix runs stylefix and proofix again on its own output until a run
+changes nothing, up to three runs; if the third still changes the text, its
+input is the output. A run on
+.B output
+with the same settings and cache then reports
+.B unchanged
+and the same questions with the same keys. The review items come from the
+last run. Settling happens in every mode, so an in\-place write, \-\-diff and
+\-\-check see the same text as
+.BR output .
+.PP
 Each review item has
 .BR pass ,
 .BR line ,
@@ -576,7 +664,242 @@ Each review item has
 .B check
 and
 .BR message .
+A review item with
+.B options
+is a question. Only a question has these fields:
+.TP
+.BR start ", " end
+UTF\-16 offsets into
+.BR output ,
+not into the input. They are left out whenever they cannot be placed in
+.BR output ,
+since they would point into another text. That happens when three runs did
+not settle the text. It also happens in a settled run where stylefix
+changed a span and proofix changed it back: proofix's questions in that run
+lose their offsets. Such a question can still be answered by its key.
+.TP
+.B options
+The replacements on offer. Keeping the text as written is always possible
+and never listed.
+.TP
+.B suggestion
+The model's pick, even when it was too unsure to apply it, or null.
+.TP
+.BR confidence ", " reason
+The model's confidence (or null) and its reason.
+.TP
+.B explain
+A sentence or two on the rule, for the person answering. Left out when the
+question has none.
+.TP
+.B key
+The cache key the answer is stored under; what
+.B \-\-decide
+takes.
+.PP
+Each key appears once per file, and so does each span: when stylefix and
+proofix ask about the same span, stylefix's question is kept, and the next
+run asks proofix's if it still applies.
+.PP
 Within schema 1 fields may be added but never removed or changed in meaning.
+.SS JSON lines
+.B \-\-json\-lines
+prints the same file entries, one compact line each, flushed as each file
+finishes, in any order. Each line starts with
+.BR """type"": ""file""" .
+After the files, one line with
+.B """type"": ""summary"""
+holds
+.BR schema ,
+.BR prosefix ,
+.B endpoint
+and
+.BR skipped .
+Each line is ASCII, with other characters escaped, so a line break in the
+stream always ends a line. A file that fails, including a path that does not
+exist (reason "no such file"), gets a line with status
+.BR error .
+The exit status is then still 0; a usage or configuration error exits 2
+before any line is printed.
+A
+.B \-\-report
+file that cannot be written also makes it 2.
+.SH ANSWERS
+.B \-\-decide
+reads answers as JSON on standard input:
+.PP
+.RS
+.nf
+{"decisions": [
+  {"path": "/v/essay.md", "key": "3b9e0c1d2a4f5e6a7b8c9d0e",
+   "choice": "licence", "word": "license", "options": ["licence", "license"]},
+  {"path": "/v/essay.md", "key": "...", "choice": "KEEP"},
+  {"path": "/v/notes.md", "key": "...", "choice": {"text": "licensed"}}]}
+.fi
+.RE
+.PP
+.B path
+is the note and
+.B key
+is the question's key.
+.B choice
+is one of the options,
+.B KEEP
+to keep the text as written, or
+.B {"text": ...}
+for your own words.
+.B word
+(the text at the question's
+.BR start : end
+in
+.BR output )
+and
+.B options
+are optional; copy them from the question. Each answer is stored with the
+note's path in the cache that path uses: the project cache from its
+settings file, or the user cache. Every decision is checked before any is
+stored. On success prosefix prints
+\fB{"written": 3, "caches": [...]}\fR
+(the number of cache entries written, and each cache file) and exits 0.
+Malformed input prints
+\fB{"error": "..."}\fR
+and exits 2, and so does a cache that cannot be saved.
+.PP
+The next run that uses the cache applies the answers, for example
+.BR "prosefix \-\-json\-lines \-\-llm cached /v/essay.md" .
+One answer can change the sentence of another question in the same note,
+and so that question's key. After such a run, an answer that was not used
+moves to the one open question in the same note with the same
+.B word
+and
+.B options
+and no answer of its own, and the note runs again until nothing moves, up to
+three times. An answer gets one chance to move: the next run of its note,
+normally the cached run right after
+.BR \-\-decide .
+That run writes the cache in every output mode,
+.BR \-\-json ,
+.B \-\-diff
+and
+.B \-\-check
+included.
+An
+applied answer can also raise a question about the word it put in (licence,
+once chosen over license); prosefix answers that question KEEP. Plain
+standard input without
+.B \-\-stdin\-filename
+has no path, so its answers are never carried over.
+.PP
+Known limits: an answer to a proofix compound question applies to every
+occurrence of that form. An answer whose edit overlaps a stylefix edit loses
+to it and is dropped without notice. An answer without
+.B word
+and
+.B options
+is not carried over.
+.SH SETUP AS JSON
+These print one JSON object to standard output and exit without processing
+input.
+.TP
+.B \-\-doctor \-\-json
+.RS
+.nf
+{"schema": 1, "prosefix", "python",
+ "tools": [{"name", "found", "version", "path", "adds", "fix"}],
+ "endpoint": {"found", "url", "model", "source", "error"},
+ "config_file", "settings_file"}
+.fi
+.RE
+.IP
+.B tools
+lists vale, languagetool and typos.
+.B adds
+names the tiers the tool adds.
+.B fix
+is a Homebrew command; when Homebrew is found, on the PATH or in
+/opt/homebrew/bin or /usr/local/bin, it uses Homebrew's full path, as in
+.IR "/opt/homebrew/bin/brew install vale" .
+The text \-\-doctor and the run's own hints keep bare brew.
+.B endpoint.error
+says why no endpoint was found, for example an api_key_env that names an
+unset variable.
+.B config_file
+is null when prosefix's config file does not exist, and
+.B settings_file
+is null when no settings file applies to the current directory. Exit 0.
+.TP
+.B \-\-check\-endpoint \-\-json \fR[\fB\-\-url \fIURL\fR] [\fB\-\-model \fINAME\fR] [\fB\-\-key\-stdin\fR]
+.RS
+.nf
+{"ok", "url", "model", "models", "model_info", "latency_ms", "error"}
+.fi
+.RE
+.IP
+Lists the models at the endpoint's /models, then sends one chat request.
+.B models
+holds their ids.
+.B model_info
+holds each model's
+.B id
+and
+.BR created ,
+in the server's order, from the same request.
+.B created
+is in Unix seconds: the server's
+.B created
+number, or its
+.B created_at
+timestamp converted, or null. Ids containing * (a gateway's pattern) are
+left out of both. With
+.B \-\-url
+and without
+.BR \-\-model ,
+the first model listed is tested. Exit 0 when
+.B ok
+is true, and 1 for any failure, a configuration error included.
+.TP
+.B \-\-setup \-\-url \fIURL\fR [\fB\-\-model \fINAME\fR] [\fB\-\-key\-stdin\fR] [\fB\-\-thinking\-switch\fR] \fB\-\-json
+.RS
+.nf
+{"ok", "written", "url", "model", "error"}
+.fi
+.RE
+.IP
+Asks nothing. Tests the endpoint as
+.B \-\-check\-endpoint
+does, and only if the test passes, writes the
+.B [llm]
+table of prosefix's config file
+.RI ( $XDG_CONFIG_HOME/prosefix/config.toml ,
+default
+.IR ~/.config/prosefix/config.toml )
+with mode 0600, replacing any table there.
+.B written
+is the file's path, or null. A key from
+.B \-\-key\-stdin
+is saved as api_key.
+.B \-\-timeout
+applies to the test and is not saved. Exit 0 when the file was written,
+1 otherwise.
+.PP
+Without
+.BR \-\-key\-stdin ,
+a
+.B \-\-url
+equal to the url in prosefix's config file uses that file's api_key or
+api_key_env, timeout and thinking_switch, both in
+.B \-\-check\-endpoint \-\-json
+and in
+.BR "\-\-setup \-\-url" ,
+so a change of model keeps them.
+.B \-\-setup
+saves api_key_env as the variable's name, never its value; the test uses
+the variable when it is set. A different
+.B \-\-url
+gets no key. A trailing slash and a trailing /chat/completions are removed
+from
+.BR \-\-url ,
+and from the saved url before the two are compared.
 .SH ENVIRONMENT
 .TP
 .BR PROSEFIX_LLM_URL ", " PROSEFIX_LLM_MODEL ", " PROSEFIX_LLM_KEY
@@ -623,6 +946,8 @@ Table
 with keys url, model, api_key or api_key_env, timeout, thinking_switch. The
 first applies to prosefix only; the second is shared. A file that sets url
 discards the model, key and thinking_switch of the layers below it.
+.BR "\-\-setup \-\-url" " ... " \-\-json
+writes the first with mode 0600, since it may hold a key.
 .TP
 .IR prosefix.toml ", " .prosefix.toml ", " pyproject.toml
 Project settings; see SETTINGS.
@@ -631,8 +956,14 @@ Project settings; see SETTINGS.
 .TQ
 .I .prosefix/commas.json
 The decision caches, beside the settings file. They are written at the end of
-a run, and only when a new decision was made; a cache that cannot be saved is
-reported and does not change the exit status.
+a run, and only when a new decision was made or an answer from
+.B \-\-decide
+was carried over or used up (see
+.BR ANSWERS ).
+A cache that cannot be saved is reported and does not change the exit status.
+.B \-\-decide
+writes its answers to the first at once; see
+.BR ANSWERS .
 .SH EXIT STATUS
 .TP
 .B 0
@@ -642,7 +973,11 @@ Success.
 .B \-\-check
 found files that would change (with
 .BR \-\-strict ,
-files with review items too).
+files with review items too);
+.B \-\-check\-endpoint \-\-json
+failed; or
+.BR "\-\-setup \-\-url" " ... " \-\-json
+wrote nothing.
 .TP
 .B 2
 A usage, configuration or input error, a failed write, a file that changed
@@ -656,6 +991,10 @@ decisions already made, prints
 .I prosefix: interrupted
 and exits; files not yet written are left as they were.
 .PP
+With
+.BR \-\-json\-lines ,
+a failed file is reported in its own line and does not change the exit
+status.
 A missing tool is never an error unless required.
 .SH EXAMPLES
 A first look at one draft, then the rewrite:

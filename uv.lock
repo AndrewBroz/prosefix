@@ -4,7 +4,7 @@ requires-python = ">=3.11"
 
 [[package]]
 name = "adjudicate"
-version = "0.3.2"
+version = "0.3.6"
 source = { editable = "../adjudicate" }
 dependencies = [
     { name = "spylls" },
@@ -54,7 +54,7 @@ wheels = [
 
 [[package]]
 name = "proofix"
-version = "0.7.0"
+version = "0.8.2"
 source = { editable = "../proofix" }
 dependencies = [
     { name = "adjudicate" },
@@ -68,7 +68,7 @@ dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "prosefix"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "adjudicate" },
@@ -184,7 +184,7 @@ wheels = [
 
 [[package]]
 name = "stylefix"
-version = "0.8.1"
+version = "0.10.1"
 source = { editable = "../stylefix" }
 dependencies = [
     { name = "adjudicate" },
