@@ -108,6 +108,7 @@ Use a real case for the first test: a `Settings(target="uk")` note where stylefi
 - `tools.version(path: str) -> str | None`: runs `path --version` (10 s timeout) and returns the first `\d+(\.\d+)+`.
 - `config.doctor(llm: str, url, model, timeout) -> dict` (contract shape; `config_file` and `settings_file` are null when there is none).
 - `config.endpoint_from_flags(llm, url, model, key, timeout, thinking_switch=False) -> Endpoint | None`: with `url`, an `Endpoint` built from the flags alone (model discovered from `/models` when missing; `ConfigError` when none); otherwise `resolve_endpoint`.
+- Saved key (contract, commit adfa213): with `url` and no `key`, `endpoint_from_flags` uses the `api_key` from prosefix's own config file (`config_home()/"prosefix"/"config.toml"`, read with `adjudicate.llm.read_config`) when that file's `url` equals `url` (both with a trailing `/` removed). A different URL, or a config that cannot be read (`ConfigError`), means no key. `--setup` writes the kept key back. Tests: the same URL keeps the key (it reaches the `Authorization` header, and `--setup` writes it again with mode 0600); a different URL sends no key.
 - `config.test_endpoint(ep: Endpoint) -> dict` = `{"ok","url","model","models","latency_ms","error"}`, pinging with `adjudicate.setup.PING`.
 - `config.read_key(stdin) -> str`: the first line, stripped.
 
