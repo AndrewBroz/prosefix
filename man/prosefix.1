@@ -671,8 +671,12 @@ is a question. Only a question has these fields:
 .BR start ", " end
 UTF\-16 offsets into
 .BR output ,
-not into the input. They are left out when three runs did not settle the
-text, since the offsets would then point into another text.
+not into the input. They are left out whenever they cannot be placed in
+.BR output ,
+since they would point into another text. That happens when three runs did
+not settle the text. It also happens in a settled run where stylefix
+changed a span and proofix changed it back: proofix's questions in that run
+lose their offsets. Such a question can still be answered by its key.
 .TP
 .B options
 The replacements on offer. Keeping the text as written is always possible

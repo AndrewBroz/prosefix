@@ -17,7 +17,7 @@ Before:  We recieved the the new colour scheme -- the teams programme , which co
 After:   We received the new colour scheme – the teams programme, which covers analysis, design and testing.
 ```
 
-(A British draft, kept British, with the tools installed and no model. Words that depend on meaning, such as licence and license, are listed for review until a model decides them.)
+(A British draft, kept British, with the tools installed and no model. Words that depend on meaning, such as licence and license, are listed for review until a model decides them; see [Questions without a model](#first-run).)
 
 ## Install
 
@@ -33,7 +33,7 @@ Without Homebrew, install the tools you want. prosefix runs every tier whose req
 | [Vale](https://vale.sh) (`brew install vale`) | `variety`, `guide`, `ambiguous`, `numbers` | `serial-comma`, `abbreviations`, `punctuation`, and all of the proof pass |
 | [LanguageTool](https://languagetool.org) (`brew install languagetool`) | `mechanical`, `adjudicated` | `hygiene`, `basics`, `compounds`, `commas` |
 | [typos](https://github.com/crate-ci/typos) (`brew install typos-cli`) | `typos` | everything else |
-| a model | decisions that need judgement, `commas` | rule-based tiers; undecided items are listed for review |
+| a model | decisions that need judgement, `commas` | rule-based tiers; undecided items are listed for review (see [Questions without a model](#first-run)) |
 
 ## First run
 
@@ -153,13 +153,13 @@ The tiers are `variety`, `guide`, `ambiguous`, `numbers`, `serial-comma`, `abbre
 
 ## JSON
 
-`prosefix --json` prints one document, `"schema": 1`, for editors and plugins: the endpoint, the capabilities skipped, and for each file its status, settings (with `target_source`, one of `flag`, `front matter`, `lang`, `project`, `detected` or `default`, and `detected` word counts when detection ran, and `"variety_conversion": false` when no clear variety meant the variety spellings were left alone), `input_sha256`, a list of changes (`id`, `pass`, `check`, `start`, `end`, `line`, `before`, `after`, `reason`, `decided_by`, `confidence`, `depends_on`), review items and the full output. `input_sha256` is the SHA-256 of the input as UTF-8, so a plugin can tell whether the note changed after the run. Change offsets are UTF-16 code units into the whole input file; `line` is 1-based. A change that lists `depends_on` supersedes the changes it names. `decided_by` is `rule`, `model`, `cache` or `user`; `user` marks a change made from your answer. A file with `"status": "error"` has only `path`, `status`, `reason` and `settings`.
+`prosefix --json` prints one document, `"schema": 1`, for editors and plugins. It holds the endpoint, the capabilities skipped and an entry for each file. Each entry has the file's status, settings, `input_sha256`, a list of changes (`id`, `pass`, `check`, `start`, `end`, `line`, `before`, `after`, `reason`, `decided_by`, `confidence`, `depends_on`), review items and the full output. The settings include `target_source`, one of `flag`, `front matter`, `lang`, `project`, `detected` or `default`. They include `detected` word counts when detection ran, and `"variety_conversion": false` when no clear variety meant the variety spellings were left alone. `input_sha256` is the SHA-256 of the input as UTF-8, so a plugin can tell whether the note changed after the run. Change offsets are UTF-16 code units into the whole input file; `line` is 1-based. A change that lists `depends_on` supersedes the changes it names. `decided_by` is `rule`, `model`, `cache` or `user`; `user` marks a change made from your answer. A file with `"status": "error"` has only `path`, `status`, `reason` and `settings`.
 
 **Settled output.** prosefix runs again on its own output until a run changes nothing. So `output` is settled: a run on it reports `unchanged`, with the same questions and keys. The review items come from that last run. This happens in every mode, so an in-place write gives the same text as `output`.
 
 **Questions.** A review item with `options` is a question. Only a question has these fields:
 
-- `start` and `end`: UTF-16 offsets into `output`, not into the input;
+- `start` and `end`: UTF-16 offsets into `output`, not into the input, left out when they cannot be placed there;
 - `options`: the replacements on offer (keeping the text as written is always possible, and never listed);
 - `suggestion`: the model's pick even when it was too unsure to apply it, or null;
 - `confidence` and `reason`;
@@ -186,11 +186,11 @@ Known limits: an answer to a proofix compound question applies to every occurren
 
 **Setup.** Three commands print one JSON object each, for a plugin's setup screen:
 
-- `prosefix --doctor --json`: each tool (`name`, `found`, `version`, `path`, `adds`, `fix`), the endpoint (`found`, `url`, `model`, `source`, `error`), `config_file` and `settings_file` (null when there is none). `fix` is a Homebrew command, with Homebrew's full path when it is found.
+- `prosefix --doctor --json`: `schema`, the `prosefix` and `python` versions, each tool (`name`, `found`, `version`, `path`, `adds`, `fix`), the endpoint (`found`, `url`, `model`, `source`, `error`), `config_file` and `settings_file` (null when there is none). `fix` is a Homebrew command, with Homebrew's full path when it is found.
 - `prosefix --check-endpoint --json [--url URL] [--model NAME]`: tests the endpoint and gives `ok`, `url`, `model`, `models`, `model_info`, `latency_ms` and `error`. `model_info` lists each model's `id` and `created` (Unix seconds, or null) in the server's order. It exits 1 when the test fails.
 - `prosefix --setup --url URL [--model NAME] [--thinking-switch] --json`: tests the endpoint and, only if the test passes, writes `~/.config/prosefix/config.toml` with mode 0600. It gives `ok`, `written`, `url`, `model` and `error`, and exits 1 when nothing was written.
 
-`--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. Without `--key-stdin`, a `--url` equal to the one saved in prosefix's config file uses the saved key (`api_key`, or `api_key_env` by name), timeout and thinking switch, so a change of model keeps them. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
+`--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the one saved in prosefix's config file uses the saved key (`api_key`, or `api_key_env` by name), timeout and thinking switch, so a change of model keeps them. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
 
 ## License
 
