@@ -2,6 +2,8 @@
 
 import io
 import json
+import stat
+import tomllib
 import urllib.error
 import urllib.request
 
@@ -153,4 +155,66 @@ def test_saved_key_is_kept_for_the_same_url_only(capsys, monkeypatch, isolated_l
 def test_key_stdin_needs_check_endpoint_or_setup(capsys, monkeypatch):
     with pytest.raises(SystemExit) as e:
         run(capsys, monkeypatch, ["--doctor", "--key-stdin"])
+    assert e.value.code == 2
+
+
+SETUP = ["--setup", "--json", "--url", URL, "--key-stdin"]
+
+
+def test_setup_writes_the_config(capsys, monkeypatch, isolated_llm_config):
+    Server(monkeypatch)
+    code, out, err = run(capsys, monkeypatch, SETUP, stdin="sk-secret-123\n")
+    path = isolated_llm_config / "prosefix" / "config.toml"
+    doc = json.loads(out)
+    assert code == 0 and doc == {"ok": True, "written": str(path), "url": URL, "model": "m1",
+                                 "error": None}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    table = tomllib.loads(path.read_text())["llm"]
+    assert table == {"url": URL, "model": "m1", "api_key": "sk-secret-123"}
+    assert "sk-secret-123" not in out + err
+
+
+def test_setup_keeps_the_saved_key_for_the_same_url(capsys, monkeypatch, isolated_llm_config):
+    Server(monkeypatch)
+    path = write_config(isolated_llm_config, f'[llm]\nurl = "{URL}"\nmodel = "m1"\napi_key = "saved"\n')
+    code, _, _ = run(capsys, monkeypatch, ["--setup", "--json", "--url", URL, "--model", "m2"])
+    assert code == 0
+    assert tomllib.loads(path.read_text())["llm"] == {"url": URL, "model": "m2", "api_key": "saved"}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_setup_writes_nothing_when_the_test_fails(capsys, monkeypatch, isolated_llm_config):
+    Server(monkeypatch, chat_ok=False)
+    code, out, _ = run(capsys, monkeypatch, SETUP, stdin="k\n")
+    doc = json.loads(out)
+    assert code == 1 and doc["ok"] is False and doc["written"] is None and doc["error"]
+    assert not (isolated_llm_config / "prosefix").exists()
+
+
+def test_setup_replaces_a_config_with_an_unset_key_variable(capsys, monkeypatch, isolated_llm_config):
+    Server(monkeypatch)
+    monkeypatch.delenv("PROSEFIX_TEST_KEY", raising=False)
+    path = write_config(isolated_llm_config,
+                        '[llm]\nurl = "http://old.test/v1"\nmodel = "x"\napi_key_env = "PROSEFIX_TEST_KEY"\n'
+                        '\n[other]\nkeep = 1\n')
+    code, _, _ = run(capsys, monkeypatch, ["--setup", "--json", "--url", URL])
+    data = tomllib.loads(path.read_text())
+    assert code == 0 and data["llm"] == {"url": URL, "model": "m1"} and data["other"] == {"keep": 1}
+    assert (path.parent / "config.toml.bak").exists()
+
+
+def test_setup_trims_the_url_and_writes_thinking_switch_only_on_request(
+        capsys, monkeypatch, isolated_llm_config):
+    Server(monkeypatch)
+    path = isolated_llm_config / "prosefix" / "config.toml"
+    run(capsys, monkeypatch, ["--setup", "--json", "--url", URL + "/chat/completions"])
+    assert tomllib.loads(path.read_text())["llm"] == {"url": URL, "model": "m1"}
+    run(capsys, monkeypatch, ["--setup", "--json", "--url", URL, "--thinking-switch"])
+    assert tomllib.loads(path.read_text())["llm"]["thinking_switch"] is True
+
+
+@pytest.mark.parametrize("argv", [["--setup", "--json"], ["--setup", "--url", URL]])
+def test_setup_usage_errors(capsys, monkeypatch, argv):
+    with pytest.raises(SystemExit) as e:
+        run(capsys, monkeypatch, argv)
     assert e.value.code == 2

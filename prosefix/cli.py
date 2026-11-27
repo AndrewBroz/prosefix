@@ -345,6 +345,12 @@ def _main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.key_stdin and not (args.check_endpoint or args.setup):
         parser.error("--key-stdin needs --check-endpoint or --setup")
+    if args.setup and args.json != bool(args.url):
+        parser.error("--setup --url needs --json, and --setup --json needs --url")
+    if args.setup and args.json:
+        key = config.read_key(sys.stdin) if args.key_stdin else None
+        result = config.setup(args.url, args.model, key, args.thinking_switch, args.timeout)
+        return _print_json(result, 0 if result["ok"] else 1)
     if args.setup:
         return run_setup("prosefix")
     if args.check_endpoint and args.json:

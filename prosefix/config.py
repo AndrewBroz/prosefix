@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import platform
 import time
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import TextIO
 
 from adjudicate import ConfigError, resolve_endpoint
 from adjudicate.llm import DEFAULT_TIMEOUT, Endpoint, LLMError, config_home, list_models, read_config
-from adjudicate.setup import PING
+from adjudicate.setup import PING, Prompter, save_config
 
 from . import __version__, tools
 from .settings import SettingsError, find_project
@@ -105,3 +106,26 @@ def doctor(llm: str, url, model, timeout) -> dict:
             "tools": found, "endpoint": endpoint,
             "config_file": str(path) if path.exists() else None,
             "settings_file": str(settings) if settings else None}
+
+
+def setup(url, model, key, thinking_switch, timeout) -> dict:
+    """Test the endpoint and, only if the test passes, save it as prosefix's [llm] table."""
+    result = {"ok": False, "written": None, "url": None, "model": None, "error": None}
+    try:
+        ep = endpoint_from_flags("auto", url, model, key, timeout, thinking_switch)
+    except ConfigError as e:
+        return {**result, "error": str(e)}
+    tested = test_endpoint(ep)
+    result.update(url=ep.url, model=ep.model, error=tested["error"])
+    if not tested["ok"]:
+        return result
+    values = {"url": ep.url, "model": ep.model}
+    if ep.key:
+        values["api_key"] = ep.key
+    if thinking_switch:
+        values["thinking_switch"] = True
+    path, out = config_path(), io.StringIO()
+    # The input answers save_config's "Replace?" question about an existing [llm] table.
+    if not save_config(path, values, Prompter(io.StringIO("y\n"), out), secret=True):
+        return {**result, "error": out.getvalue().strip()}
+    return {**result, "ok": True, "written": str(path)}
