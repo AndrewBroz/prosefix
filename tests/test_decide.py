@@ -36,6 +36,12 @@ def word(f: dict, q: dict) -> str:
     return units[2 * q["start"]:2 * q["end"]].decode("utf-16-le")
 
 
+def asked_on(f: dict, text: str) -> list[dict]:
+    """The questions whose span overlaps the first `text` in the output (ASCII only)."""
+    start = f["output"].index(text)
+    return [q for q in questions(f) if q["start"] < start + len(text) and start < q["end"]]
+
+
 def user_cache() -> Path:
     return Path(os.environ["XDG_CACHE_HOME"]) / "prosefix" / "cache.json"
 
@@ -132,7 +138,7 @@ def test_answer_carried_over_when_another_answer_changes_its_key(tmp_path, monke
         for w, c in answers.items()]})[0] == 0
     f = run_json(p, capsys)
     assert "I have a licence for the" in f["output"]
-    assert not {"license", "has", "have"} & {word(f, q) for q in questions(f)}
+    assert asked_on(f, "licence") == asked_on(f, "have") == []
     data = json.loads((tmp_path / ".prosefix" / "cache.json").read_text())
     assert not [e for e in data.values() if e.get("pending")]
 
@@ -152,3 +158,36 @@ def test_used_answer_is_not_carried_to_a_question_elsewhere(tmp_path, monkeypatc
     assert [q["key"] for q in questions(f) if word(f, q) == "license"] == [second["key"]]
     data = json.loads((tmp_path / ".prosefix" / "cache.json").read_text())
     assert second["key"] not in data and "pending" not in data[first["key"]]
+
+
+@needs_vale
+def test_word_an_answer_put_in_is_not_asked_about(tmp_path, monkeypatch, capsys):
+    # stylefix asks about "licence" as well as "license": once the user has
+    # chosen "licence", that question is settled, now and in later runs.
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("We need a license here.\n")
+    [q] = [q for q in questions(run_json(p, capsys)) if q["check"] == "ambiguous"]
+    assert decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(p), "key": q["key"], "choice": "licence", "word": "license",
+         "options": q["options"]}]})[0] == 0
+    f = run_json(p, capsys)
+    assert f["output"] == "We need a licence here.\n" and asked_on(f, "licence") == []
+    p.write_text(f["output"])
+    again = run_json(p, capsys)
+    assert again["status"] == "unchanged" and asked_on(again, "licence") == []
+
+
+@needs_vale
+def test_keep_answer_settles_nothing_else(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("We need a license here.\n\nThe license is old.\n")
+    f = run_json(p, capsys)
+    first, second = [q for q in questions(f) if word(f, q) == "license"]
+    assert decide(monkeypatch, capsys, {"decisions": [
+        {"path": str(p), "key": first["key"], "choice": "KEEP", "word": "license",
+         "options": first["options"]}]})[0] == 0
+    f = run_json(p, capsys)
+    # proofix may now ask its own question on the first span; stylefix asks only the second
+    assert [q["key"] for q in questions(f) if q["pass"] == "stylefix"] == [second["key"]]

@@ -211,21 +211,32 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
     """One file. `path` is the note's resolved path, which --decide stores with each
     answer. With it, answers whose keys changed are carried over (see _carry_over)
     and the file is processed again until none is."""
+    used: list[dict] = []          # this call's applied answers, kept across its runs
     while True:
         result = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
-        if not (path and isinstance(caches.cache, SharedCache) and _carry_over(result, path, caches.cache)):
+        if not (path and isinstance(caches.cache, SharedCache)
+                and _carry_over(result, path, caches.cache, used)):
             return result
 
 
-def _carry_over(result: FileResult, path: Path, cache: SharedCache) -> bool:
-    """Moves an unused answer to the open question it most likely answers.
+def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[dict]) -> bool:
+    """Moves an unused answer to the open question it most likely answers, and
+    settles the question an applied answer leaves behind.
 
     Keys hash the sentence, so one answer in a --decide batch can change the
     sentence of another question, and so that question's key: its answer is
     then never found. --decide marks each answer `pending`. An answer whose
     key was looked up is no longer pending. One that was not is moved to the
     single open question with the same word and options and no answer of its
-    own. Returns whether any answer was moved."""
+    own.
+
+    An applied answer can leave a question about the word that replaced it
+    (UK "licence", options license/licence). That question is answered KEEP,
+    so later runs, whose keys differ again, do not ask it either. `used` holds
+    the answers applied so far in this process call: another answer applied
+    later can change that question's key again.
+
+    Returns whether the cache changed, so the file must be processed again."""
     note = str(path)
     pending = [(k, e) for k, e in list(cache.data.items())
                if e.get("pending") and e.get("path") == note and e.get("decided_by") == "user"]
@@ -235,21 +246,33 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache) -> bool:
     for k, e in pending:
         if k in cache.looked_up:
             del e["pending"]
+            used.append(e)
         elif e.get("word") and e.get("options"):
             match = [q for q in unanswered if result.output[q.start:q.end] == e["word"]
                      and list(q.options) == e["options"]]
             if len(match) == 1:
                 moves.append((e, match[0]))
+    settled = []
+    for e in used:
+        options = e.get("options") or []
+        # only an option that replaced the word: KEEP and free text are not options
+        if e["choice"] in options and e["choice"].lower() != e.get("word", "").lower():
+            settled += [(q, options) for q in unanswered
+                        if result.output[q.start:q.end].lower() == e["choice"].lower()
+                        and set(q.options) == set(options)]
+    for q, options in settled:
+        cache.put_user(q.key, "KEEP", result.output[q.start:q.end])
+        cache.data[q.key].update(options=options, path=note)
     targets = [q.key for _, q in moves]
     moved = False
     for e, q in moves:
-        if targets.count(q.key) > 1:           # two answers for one question: neither is moved
-            continue
+        if targets.count(q.key) > 1 or q in [t for t, _ in settled]:    # two answers for one
+            continue                                                       # question: none moved
         cache.put_user(q.key, e["choice"], e["word"])
         cache.data[q.key].update(options=e["options"], path=note, pending=True)
         del e["pending"]
         moved = True
-    return moved
+    return moved or bool(settled)
 
 
 def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
