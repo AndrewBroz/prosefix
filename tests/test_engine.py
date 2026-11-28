@@ -16,7 +16,17 @@ PROTECTED = ["[[Programme Notes|the programme note]]", "![[colour-wheel.png]]", 
 
 def run(text, **kw):
     s = Settings(**kw)
-    return engine.process("t.md", text, s, None, engine.caches_for(s, "off"), replay=False)
+    return assert_net(text, engine.process("t.md", text, s, None, engine.caches_for(s, "off"), replay=False))
+
+
+def assert_net(text, r):
+    """The report's changes that no other change supersedes are real edits, and applied
+    to the input they give the output."""
+    superseded = {d for c in r.changes for d in c.depends_on}
+    applied = [c for c in r.changes if c.id not in superseded]
+    assert all(c.before != c.after for c in applied), applied
+    assert apply_changes(text, r.changes) == r.output
+    return r
 
 
 def test_obsidian_constructs_survive_byte_for_byte():
@@ -81,18 +91,21 @@ def test_entity_dash_is_restyled_in_the_same_run():
     assert {c.pass_ for c in r.changes} <= {"stylefix", "proofix"}
 
 
-def test_second_pass_labels_restyle_and_proofix_changes():
+def test_second_pass_composes_proofix_and_its_restyle():
     from adjudicate import Change
     middle = "a &mdash; b and teh c\n"
-    final = "a—b and the c\n"
-    tagged = [("proofix", Change(2, 9, "&mdash;", "—", "hygiene")),
-              ("proofix", Change(18, 21, "teh", "the", "typos", decided_by="rule")),
-              ("stylefix", Change(1, 4, " — ", "—", "punctuation"))]
-    out = engine._second_pass(middle, final, tagged)
+    proofed = "a \u2014 b and the c\n"
+    final = "a\u2014b and the c\n"
+    proofix = [Change(2, 9, "&mdash;", "\u2014", "hygiene", id="p1", pass_="proofix"),
+               Change(16, 19, "teh", "the", "typos", decided_by="rule", id="p2", pass_="proofix")]
+    restyle = [Change(1, 4, " \u2014 ", "\u2014", "punctuation", id="p3", pass_="stylefix")]
+    out = engine.drop_no_ops(engine.compose_stages(middle, [(middle, proofix), (proofed, restyle)]))
     assert apply_changes(middle, out) == final
-    labels = {(c.before, c.after): (c.pass_, c.check) for c in out}
-    assert labels[("teh", "the")] == ("proofix", "typos")
-    assert all(c.pass_ in ("stylefix", "proofix") and "\x00" not in c.check for c in out)
+    superseded = {d for c in out for d in c.depends_on}
+    labels = {(c.before, c.after): (c.pass_, c.check) for c in out if c.id not in superseded}
+    # a merged change is labelled by the later stage, as adjudicate's compose does
+    assert labels == {(" &mdash; ", "\u2014"): ("stylefix", "punctuation"),
+                      ("teh", "the"): ("proofix", "typos")}
 
 
 _BOM_HEAD = "\ufeff---\ntitle: Color program -- draft\nprosefix: {target: uk}\n---\n"
@@ -473,7 +486,7 @@ def _scripted_runs(monkeypatch, script):
             c.pass_ = "stylefix"
         for c in second:
             c.pass_ = "proofix"
-        return engine._Run(body, middle, first, final, second,
+        return engine._Run(body, final, [(body, first), (middle, second)],
                            [ReviewItem(1, "alert", f"seen {body!r}")], [Skipped("vale", "absent", "-")])
     monkeypatch.setattr(engine, "_run_once", run_once)
     return calls
@@ -494,7 +507,7 @@ def test_output_is_settled(monkeypatch):
     assert [i.message for i in r.review] == ["seen 'One ii 3.\\n'"]
     assert r.review[0].line == 4                                 # after the front matter
     assert r.skipped == again.skipped and len(r.skipped) == 1
-    assert apply_changes(text, r.changes) == r.output
+    assert_net(text, r)
     assert len({c.id for c in r.changes}) == len(r.changes)
     ids = {c.after: c.id for c in r.changes}
     assert [c.id for c in r.changes] == ["s1", "p1", "s2", "p2"]
@@ -551,3 +564,62 @@ def test_answered_place_follows_the_changes_to_the_output():
     assert engine._answered_place({"start": 14, "end": 21, "word": "license"},
                                   NS(original=original, output=output, changes=changes)) is None
     assert engine._answered_place({"word": "licence"}, NS(original=original, output=output, changes=[])) is None
+
+
+
+def test_a_change_undone_later_in_the_run_is_not_reported(monkeypatch):
+    # stylefix adds a comma, proofix takes it out: the note is unchanged, and nothing is reported
+    _scripted_runs(monkeypatch, {"We sat and ate.\n": ("We sat, and ate.\n", "We sat and ate.\n")})
+    s = Settings(target="uk")
+    r = engine.process("t.md", "We sat and ate.\n", s, None, engine.caches_for(s, "off"), replay=False)
+    assert r.status == "unchanged" and r.changes == []
+
+
+def test_each_change_keeps_its_own_passs_reason(monkeypatch):
+    # proofix adds a comma late in the sentence, then the restyle adds a serial comma
+    # before it. Both are "" -> ",": matched by text in order, the first hunk took
+    # proofix's reason and the second stylefix's.
+    from types import SimpleNamespace as NS
+    from adjudicate import Change
+    body = "We ate eggs, ham and toast at the end so we left.\n"
+    proofed = body.replace("end so", "end, so")
+    restyled = proofed.replace("ham and", "ham, and")
+
+    def style_fix(text, *a):
+        if text != proofed:
+            return NS(text=text, changes=[], review=[], skipped=[])
+        at = proofed.index(" and")
+        return NS(text=restyled, changes=[Change(at, at, "", ",", "SerialComma", "serial", "cache", 1.0,
+                                                 pass_="stylefix")], review=[], skipped=[])
+
+    def proof_fix(text, *a, **k):
+        if text != body:
+            return NS(text=text, changes=[], review=[], skipped=[])
+        at = body.index(" so")
+        return NS(text=proofed, changes=[Change(at, at, "", ",", "commas", "a clause", "cache", 1.0,
+                                                pass_="proofix")], review=[], skipped=[])
+    monkeypatch.setattr(engine.style, "fix", style_fix)
+    monkeypatch.setattr(engine.proof, "fix", proof_fix)
+    s = Settings(target="uk")
+    r = assert_net(body, engine.process("t.md", body, s, None, engine.caches_for(s, "off"), replay=False))
+    assert r.output == restyled
+    assert sorted((body[:c.start].split()[-1], c.pass_, c.reason) for c in r.changes) == [
+        ("end", "proofix", "a clause"), ("ham", "stylefix", "serial")]
+
+
+def test_rhythm_note_reports_only_what_changed(monkeypatch):
+    # The plugin's case: run 1 adds a serial comma (stylefix) and three commas (proofix);
+    # run 2 takes four commas out, three of them the ones just added. The note differs
+    # from the input in two places, and the report lists those two and nothing else.
+    a = "When people speak or walk, or dance or sing or play. In the world of dynamical systems a rhythm.\n"
+    s1 = a.replace("dance or", "dance, or")
+    p1 = s1.replace("speak or", "speak, or").replace("sing or", "sing, or").replace("systems a", "systems, a")
+    out = p1.replace(", or", " or")
+    _scripted_runs(monkeypatch, {a: (s1, p1), p1: (p1, out)})
+    s = Settings(target="us")
+    r = assert_net(a, engine.process("t.md", a, s, None, engine.caches_for(s, "off"), replay=False))
+    assert r.output == out == ("When people speak or walk or dance or sing or play. "
+                               "In the world of dynamical systems, a rhythm.\n")
+    superseded = {d for c in r.changes for d in c.depends_on}
+    assert sorted((c.before, c.after) for c in r.changes if c.id not in superseded) == [("", ","), (",", "")]
+    assert not any(c.before == c.after for c in r.changes)

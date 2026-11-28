@@ -21,6 +21,8 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 - The saved-key rule covers whichever config file gave the endpoint, adjudicate's included.
 - `--decide` decisions may carry the question's `start` and `end`.
 
+**0.3.3** (2026-11-28) stops reporting changes that edit nothing, marked "0.3.3" below. Before, a comma put in by one run and taken out by the next was listed as an insertion and an empty change superseding it.
+
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
 `adjudicate.changes.ReviewItem` gains optional fields. Their defaults keep every existing caller working.
@@ -91,6 +93,8 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
 
 - `status` is one of `changed`, `unchanged`, `skipped` or `error`. For `error`, only `path`, `status`, `reason` and `settings` are present.
 - `changes` have offsets into the input, as in schema 1. They are the composed changes from input to `output`.
+- A change that lists `depends_on` supersedes the changes it names; those are listed but not applied. The changes no other change supersedes, applied to the input, give `output`.
+- **No empty changes** (0.3.3). No change has `before` equal to `after`. When later runs undo a change (a comma put in, then taken out), the empty change that would supersede it isn't listed, and neither is the change it undid.
 - `review` items with `options` are questions. Their `start` and `end` are offsets into **`output`**, and `key` is what `--decide` takes. Other review items have no `start`, `end`, `options` or `key`.
 - **`output` is settled.** A second run on `output`, with the same settings and cache, reports `status: "unchanged"` and the same questions with the same keys.
 - `--json` (schema 1) gains the same additions: `input_sha256` per file, the question fields, and settled `output`.

@@ -12,7 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from adjudicate import Annotation, Cache, Change, ReviewItem, Skipped, compose, derive_changes
+from adjudicate import Cache, Change, ReviewItem, Skipped, compose
 from adjudicate.context import sentence_context
 from proofix import api as proof
 from proofix import lt as proof_lt
@@ -222,12 +222,12 @@ MAX_CARRIES = 3
 
 @dataclass
 class _Run:
-    """One stylefix-then-proofix run over a body: text_in -> middle -> final."""
+    """One stylefix-then-proofix run over a body, text_in -> final, as stages: each is
+    (its input, its changes). The first is stylefix's pass; the others, proofix's and
+    the restyle of its output, are the second pass."""
     text_in: str
-    middle: str
-    first: list[Change]
     final: str
-    second: list[Change]
+    stages: list[tuple[str, list[Change]]]
     review: list[ReviewItem]
     skipped: list[Skipped]
 
@@ -427,16 +427,15 @@ def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches
     settled = runs[-1]
     applied = runs if settled.final == settled.text_in else runs[:-1]
     stages: list[tuple[str, list[Change]]] = []
-    n_first = n_second = 0
+    count = {"s": 0, "p": 0}
     for r in applied:
-        for c in r.first:
-            n_first += 1
-            c.id = f"s{n_first}"
-        for c in r.second:
-            n_second += 1
-            c.id = f"p{n_second}"
-        stages += [(r.text_in, r.first), (r.middle, r.second)]
-    changes = compose_stages(body, stages)
+        for k, (_, stage) in enumerate(r.stages):
+            prefix = "s" if k == 0 else "p"
+            for c in stage:
+                count[prefix] += 1
+                c.id = f"{prefix}{count[prefix]}"
+        stages += r.stages
+    changes = drop_no_ops(compose_stages(body, stages))
     shift = len(head)
     for c in changes:
         c.start += shift
@@ -474,6 +473,15 @@ def _one_question_each(review: list[ReviewItem]) -> list[ReviewItem]:
             seen |= marks
         out.append(i)
     return out
+
+
+def drop_no_ops(changes: list[Change]) -> list[Change]:
+    """The changes less any that edit nothing (a comma put in, then taken out by a later
+    run) and the changes such a one supersedes. depends_on is closed, so those are all
+    named on it. What is left still applies as documented: the changes no other change
+    supersedes give the output."""
+    gone = {d for c in changes if c.before == c.after for d in (c.id, *c.depends_on)}
+    return [c for c in changes if c.id not in gone]
 
 
 def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> list[Change]:
@@ -519,11 +527,13 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
                                require_vale=False, replay_cache=replay,
                                variety_conventions=settings.variety_conversion)
     middle, first = body, []
+    stages: list[tuple[str, list[Change]]] = []
     if "style" in settings.only:
         r = style.fix(body, style_opts, endpoint, caches.cache)
         middle, first = r.text, r.changes
         review, skipped = review + _style_review(r.review, settings), skipped + r.skipped
-    final, second = middle, []
+    stages.append((body, first))
+    final = middle
     if "proof" in settings.only:
         proof_opts = proof.Options(target=settings.target, accept=frozenset(proof_accept),
                                    style=settings.style or "none", parallel=parallel,
@@ -538,24 +548,24 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
                 raise
             lt.lost(server, e)                 # the server died mid-run: this file again, by command line
             r2 = proof.fix(middle, proof_opts, endpoint, caches.cache, caches.commas)
-        final, second = r2.text, r2.changes
+        stages.append((middle, r2.changes))
+        final = r2.text
         # proofix's offsets are into middle: they hold for the body only if stylefix changed nothing
         review += r2.review if middle == body else [_unplaced(i) for i in r2.review]
         skipped += r2.skipped
         if final != middle and "style" in settings.only:
             # proofix's output is styled again (hygiene can decode "&mdash;" into a dash
-            # stylefix has not seen), so a second run changes nothing. "proofix + restyle"
-            # is the second pass, labelled from both passes' changes.
+            # stylefix has not seen), so a second run changes nothing. The restyle is
+            # a stage of the second pass, with its own changes.
             r3 = style.fix(final, style_opts, endpoint, caches.cache)
             if r3.text != final:
                 seen = {(i.kind, i.message, i.check) for i in review}
                 review += [_unplaced(i) for i in _style_review(r3.review, settings)
                            if (i.kind, i.message, i.check) not in seen]
                 skipped += [k for k in r3.skipped if k not in skipped]
-                second = _second_pass(middle, r3.text, [("proofix", c) for c in r2.changes]
-                                      + [("stylefix", c) for c in r3.changes])
+                stages.append((final, r3.changes))
                 final = r3.text
-    return _Run(body, middle, first, final, second, review, skipped)
+    return _Run(body, final, stages, review, skipped)
 
 
 def _unplaced(item: ReviewItem) -> ReviewItem:
@@ -574,15 +584,3 @@ def _style_review(review: list[ReviewItem], settings: Settings) -> list[ReviewIt
     return [i for i in review if not (i.check.startswith("Spelling.") and i.check.endswith("Variant"))]
 
 
-_TAG = "\x00"
-
-
-def _second_pass(middle: str, final: str, tagged) -> list[Change]:
-    """Changes middle -> final, each labelled from the proofix or restyle change
-    it matches and given that pass; a hunk nothing matches is proofix's."""
-    ann = [Annotation(c.before, c.after, f"{origin}{_TAG}{c.check}", c.reason, c.decided_by,
-                      c.confidence) for origin, c in tagged]
-    out = derive_changes(middle, final, ann, f"proofix{_TAG}proofix")
-    for c in out:
-        c.pass_, _, c.check = c.check.partition(_TAG) if _TAG in c.check else ("proofix", "", c.check)
-    return out

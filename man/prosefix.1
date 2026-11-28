@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.3.2" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.3.3" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -559,7 +559,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.3.2",
+{"schema": 1, "prosefix": "0.3.3",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",
@@ -643,6 +643,12 @@ on, then splice the rest into the original in descending
 .IR end )
 order. Valid selections are closed under
 .BR depends_on .
+No change has
+.B before
+equal to
+.BR after :
+a change that a later run undid (a comma put in, then taken out) is not
+listed.
 .PP
 .B output
 is
