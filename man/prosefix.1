@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.3.2" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.3.3" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -559,7 +559,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.3.2",
+{"schema": 1, "prosefix": "0.3.3",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",
@@ -633,16 +633,17 @@ or the
 .B \-\-stdin\-filename
 path.
 .PP
-.B depends_on
-means
-.I supersedes:
-a change that lists others already contains their full effect over its span.
-To apply a selection of changes, drop every change a selected change depends
-on, then splice the rest into the original in descending
+The changes are exactly the edits from the input to
+.BR output :
+spliced into the input in descending
 .RI ( start ,
 .IR end )
-order. Valid selections are closed under
-.BR depends_on .
+order, they give it. A change that a later run undid is not listed, and
+changes to the same text are one change, labelled by the last pass that
+changed it.
+.B depends_on
+is always empty. Before 0.3.3 it named the changes a change superseded, and
+those were listed too.
 .PP
 .B output
 is
