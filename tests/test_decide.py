@@ -262,6 +262,7 @@ def test_answer_that_capitalises_a_word_applies(tmp_path, monkeypatch, capsys):
     assert [c["decided_by"] for c in f["changes"]] == ["user"]
 
 
+@needs_vale
 def test_none_applies_answers_and_asks_as_cached_does(tmp_path, monkeypatch, capsys):
     (tmp_path / "prosefix.toml").write_text("")
     p = tmp_path / "n.md"
@@ -277,6 +278,7 @@ def test_none_applies_answers_and_asks_as_cached_does(tmp_path, monkeypatch, cap
     assert none["output"] == run_json(p, capsys)["output"]
 
 
+@needs_vale
 def test_none_ignores_the_models_answers(tmp_path, monkeypatch, capsys):
     (tmp_path / "prosefix.toml").write_text("")
     p = tmp_path / "n.md"
