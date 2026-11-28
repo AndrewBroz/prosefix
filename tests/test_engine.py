@@ -651,6 +651,10 @@ def test_proofix_questions_keep_their_place_after_a_stylefix_change(monkeypatch)
     q, inside = run.review
     assert body[q.start:q.end] == "monday"
     assert inside.start is None                     # inside stylefix's change: no place in the body
+def test_confusables_is_a_proof_tier():
+    assert "confusables" in PROOF_TIERS
+
+
 def test_capitals_is_a_proof_tier_on_by_default(tmp_path, capsys):
     assert "capitals" in PROOF_TIERS
     p = tmp_path / "n.md"
