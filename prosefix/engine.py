@@ -26,10 +26,10 @@ from .settings import FRONT, PROOF_TIERS, STYLE_TIERS, Settings
 
 class _Flushable:
     """Written once, at the end of the run, and only if the data changed. A new
-    decision changes it. So does _carry_over or process, when they move, settle
-    or retire an answer from --decide; that happens in every output mode, --json,
-    --diff and --check included. Otherwise preview modes and read-only projects
-    never write the cache."""
+    decision changes it. So do _carry_over and process, when they move, settle or
+    retire an answer from --decide, and _reuse_model_answers. That happens in every
+    output mode, --json, --diff and --check included. Otherwise preview modes and
+    read-only projects never write the cache."""
 
     def _mark_clean(self):
         self._saved = copy.deepcopy(self.data)
@@ -353,14 +353,18 @@ def _reuse_model_answers(result: FileResult, cache: Cache) -> bool:
     open_ = [q for q in result.review if q.options and q.start is not None and q.key not in cache.data]
     if not open_:
         return False
-    found = [cache.data[k] for k in list(cache.looked_up) if k in cache.data]
-    found = [e for e in found if e.get("decided_by") != "user" and isinstance(e.get("choice"), str)
-             and e.get("context", "").count("[[") == 1]
+    words = {result.output[q.start:q.end] for q in open_}
+    found: dict[str, list[dict]] = {}       # the model's answers looked up in this call, by word
+    for k in list(cache.looked_up):         # other workers add keys meanwhile
+        e = cache.data.get(k)
+        if (e and e.get("word") in words and e.get("decided_by") != "user"
+                and isinstance(e.get("choice"), str) and e.get("context", "").count("[[") == 1):
+            found.setdefault(e["word"], []).append(e)
     stored = False
     for q in open_:
         word = result.output[q.start:q.end]
         own = sentence_context(result.output, q.start, q.end, radius=0)
-        choices = {e["choice"]: e for e in found if e.get("word") == word and _own_sentence(e) == own}
+        choices = {e["choice"]: e for e in found.get(word, ()) if _own_sentence(e) == own}
         if len(choices) == 1:
             cache.data[q.key] = dict(next(iter(choices.values())))
             stored = True
