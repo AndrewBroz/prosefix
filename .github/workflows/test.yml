@@ -28,7 +28,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       # --no-sources takes sibling packages from PyPI instead of ../, as users get them.
-      - run: uv sync --no-sources
+      # Waits up to three minutes in all: PyPI's index can take a minute to
+      # list a sibling package released just before this one.
+      - name: Install dependencies
+        run: |
+          for wait in 30 60 90 0; do
+            uv sync --no-sources --refresh && exit 0
+            [ "$wait" = 0 ] || sleep "$wait"
+          done
+          exit 1
       - run: uv run --no-sources pytest -q
   # The suite with the external tools installed, so the tests that need them run too.
   with-tools:
@@ -40,5 +48,13 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - run: brew install vale languagetool typos-cli
-      - run: uv sync --no-sources
+      # Waits up to three minutes in all: PyPI's index can take a minute to
+      # list a sibling package released just before this one.
+      - name: Install dependencies
+        run: |
+          for wait in 30 60 90 0; do
+            uv sync --no-sources --refresh && exit 0
+            [ "$wait" = 0 ] || sleep "$wait"
+          done
+          exit 1
       - run: uv run --no-sources pytest -q
