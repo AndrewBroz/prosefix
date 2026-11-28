@@ -4,7 +4,7 @@ requires-python = ">=3.11"
 
 [[package]]
 name = "adjudicate"
-version = "0.3.7"
+version = "0.3.8"
 source = { editable = "../adjudicate" }
 dependencies = [
     { name = "spylls" },
@@ -68,7 +68,7 @@ dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "prosefix"
-version = "0.3.3"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "adjudicate" },

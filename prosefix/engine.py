@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
+import json
 import os
 import shutil
 import signal
@@ -12,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from adjudicate import Cache, Change, ReviewItem, Skipped, compose
+from adjudicate import Cache, Change, ReviewItem, Skipped, apply_changes, compose
 from adjudicate.context import sentence_context
 from proofix import api as proof
 from proofix import lt as proof_lt
@@ -245,7 +247,8 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
     used: list[dict] = []          # this call's applied answers, kept across its runs
     before: set[str] | None = None
     for carries in range(MAX_CARRIES + 1):
-        result, asked = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
+        result, asked = _process(label, text, settings, endpoint, caches, replay, parallel, lt,
+                                 _keeps(caches.cache, path))
         before = asked if before is None else before
         if carries == MAX_CARRIES:
             break
@@ -337,6 +340,96 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
     return moved or bool(settled)
 
 
+# Up to this many characters either side of a kept change's place are stored with it,
+# to find the place again when the note has changed elsewhere.
+_KEEP_CONTEXT = 32
+
+
+def keep_entry(note: Path, keep) -> tuple[str, dict]:
+    """The key and cache entry for a keep: the user undid a change, and later runs must
+    not make it again at that place. `keep` is {check, before, after, start, end}, with
+    start and end the UTF-16 span of `before` in the note as it is now. Raises
+    ValueError when it doesn't fit the note."""
+    if not isinstance(keep, dict):
+        raise ValueError("keep must be an object")
+    for name in ("check", "before", "after"):
+        if not isinstance(keep.get(name), str):
+            raise ValueError(f"keep: {name} must be a string")
+    if keep["before"] == keep["after"]:
+        raise ValueError("keep: before and after are the same")
+    span = [keep.get("start"), keep.get("end")]
+    if not (all(type(x) is int for x in span) and 0 <= span[0] <= span[1]):
+        raise ValueError("keep: start and end must be offsets with start <= end")
+    try:
+        text = note.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"keep: cannot read {note}: {e}") from e
+    m = utf16_offsets(text)
+    if span[0] not in m or span[1] not in m or text[m.index(span[0]):m.index(span[1])] != keep["before"]:
+        raise ValueError(f"keep: {keep['before']!r} is not at {span[0]}:{span[1]} in {note}")
+    s, e = m.index(span[0]), m.index(span[1])
+    fields = {k: keep[k] for k in ("check", "before", "after")}
+    key = "keep-" + hashlib.sha256(json.dumps([str(note), fields, span]).encode()).hexdigest()[:20]
+    return key, {"keep": fields, "decided_by": "user", "path": str(note), "start": span[0], "end": span[1],
+                 "left": text[max(0, s - _KEEP_CONTEXT):s], "right": text[e:e + _KEEP_CONTEXT]}
+
+
+def _keeps(cache: Cache, path: Path | None) -> list[dict]:
+    """The keeps stored for the note at `path`."""
+    if path is None:
+        return []
+    note = str(path)
+    return [e for e in list(cache.data.values()) if e.get("keep") and e.get("path") == note]
+
+
+def _keep_places(keeps: list[dict], text: str, head: int) -> list[tuple[int, int, dict]]:
+    """Where each keep is in the body (the text after its front matter, `head` long):
+    at its stored offsets if the text there is as it was, else at the one place the
+    text around it is found. A keep found nowhere, or in the front matter, is left out."""
+    m = utf16_offsets(text)
+    out = []
+    for k in keeps:
+        before, left, right = k["keep"]["before"], k.get("left", ""), k.get("right", "")
+        s = m.index(k["start"]) if k["start"] in m else -1
+        if not (s >= 0 and text[s:s + len(before)] == before and text[:s].endswith(left)
+                and text[s + len(before):].startswith(right)):
+            whole = left + before + right
+            s = text.find(whole) + len(left) if text.count(whole) == 1 else -1
+        if s >= head:
+            out.append((s - head, s - head + len(before), k["keep"]))
+    return out
+
+
+def _hold(run: _Run, places: list[tuple[int, int, dict]]) -> tuple[_Run, list[tuple[int, int, dict]]]:
+    """The run without the changes the user kept from being made, and the kept places
+    moved to its output. A held run is one stage of its changes, composed, each with
+    the id prefix its pass's stage gave it. A place a change overlaps is gone."""
+    if not places:
+        return run, places
+    n = 0
+    for k, (_, stage) in enumerate(run.stages):
+        for c in stage:
+            n += 1
+            c.id = f"{'s' if k == 0 else 'p'}{n}"
+    composed = compose_stages(run.text_in, run.stages)
+    superseded = {d for c in composed for d in c.depends_on}
+    net = [c for c in composed if c.id not in superseded and c.before != c.after]
+    held = [c for c in net if any((c.start, c.end, c.check, c.before, c.after)
+                                  == (s, e, k["check"], k["before"], k["after"]) for s, e, k in places)]
+    if held:
+        net = [c for c in net if c not in held]
+        for c in net:
+            c.depends_on = ()
+        run = replace(run, final=apply_changes(run.text_in, net), stages=[(run.text_in, net)])
+    moved = []
+    for s, e, k in places:
+        if any(c.start < e and s < c.end or c.start == c.end and s < c.start < e for c in net):
+            continue
+        shift = sum(len(c.after) - (c.end - c.start) for c in net if c.end <= s)
+        moved.append((s + shift, e + shift, k))
+    return run, moved
+
+
 def _reuse_model_answers(result: FileResult, cache: Cache) -> bool:
     """Stores the model's answer for an open question whose key a change beside it altered.
 
@@ -409,7 +502,7 @@ def _answered_place(e: dict, result: FileResult) -> tuple[int, int] | None:
 
 def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
              replay: bool, parallel: int,
-             lt: LanguageToolRunner | None) -> tuple[FileResult, set[str]]:
+             lt: LanguageToolRunner | None, keeps: list[dict] = ()) -> tuple[FileResult, set[str]]:
     """One file, and the keys of the questions its first run asked.
 
     prosefix runs again on its own output until a run changes nothing,
@@ -421,17 +514,21 @@ def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches
     m = FRONT.match(text)
     head = m.group(0) if m else ""
     body = text[len(head):]
-    runs = [_run_once(body, settings, endpoint, caches, replay, parallel, lt)]
-    while runs[-1].final != runs[-1].text_in and len(runs) < MAX_RUNS:
-        runs.append(_run_once(runs[-1].final, settings, endpoint, caches, replay, parallel, lt))
+    places = _keep_places(keeps, text, len(head))
+    runs = []
+    while not runs or (runs[-1].final != runs[-1].text_in and len(runs) < MAX_RUNS):
+        run = _run_once(runs[-1].final if runs else body, settings, endpoint, caches, replay, parallel, lt)
+        run, places = _hold(run, places)
+        runs.append(run)
     settled = runs[-1]
     applied = runs if settled.final == settled.text_in else runs[:-1]
     stages: list[tuple[str, list[Change]]] = []
     count = {"s": 0, "p": 0}
     for r in applied:
         for k, (_, stage) in enumerate(r.stages):
-            prefix = "s" if k == 0 else "p"
             for c in stage:
+                # a held run is one stage, its changes already given their stage's prefix
+                prefix = c.id[0] if c.id[:1] in ("s", "p") else "s" if k == 0 else "p"
                 count[prefix] += 1
                 c.id = f"{prefix}{count[prefix]}"
         stages += r.stages
@@ -550,8 +647,8 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
             r2 = proof.fix(middle, proof_opts, endpoint, caches.cache, caches.commas)
         stages.append((middle, r2.changes))
         final = r2.text
-        # proofix's offsets are into middle: they hold for the body only if stylefix changed nothing
-        review += r2.review if middle == body else [_unplaced(i) for i in r2.review]
+        # proofix's offsets are into middle: mapped back through stylefix's changes
+        review += [_back_through(first, i) for i in r2.review]
         skipped += r2.skipped
         if final != middle and "style" in settings.only:
             # proofix's output is styled again (hygiene can decode "&mdash;" into a dash
@@ -566,6 +663,22 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
                 stages.append((final, r3.changes))
                 final = r3.text
     return _Run(body, final, stages, review, skipped)
+
+
+def _back_through(changes: list[Change], item: ReviewItem) -> ReviewItem:
+    """The item with its offsets into the text before `changes`, instead of after them.
+    An item that overlaps one of the changes has no place there and loses its offsets."""
+    if item.start is None:
+        return item
+    shift = 0
+    for c in sorted(changes, key=lambda c: c.start):
+        a = c.start + shift                     # the change's span in the text after the changes
+        b = a + len(c.after)
+        if b <= item.start:
+            shift += len(c.after) - (c.end - c.start)
+        elif a < item.end:
+            return _unplaced(item)
+    return replace(item, start=item.start - shift, end=item.end - shift)
 
 
 def _unplaced(item: ReviewItem) -> ReviewItem:
