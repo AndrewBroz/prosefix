@@ -307,11 +307,15 @@ def test_an_unknown_voice_or_convention_is_an_error(tmp_path, where, key, good):
             resolve(tmp_path / "n.md", f"---\nprosefix: {{{key}: nope}}\n---\nx\n", {}, proj(tmp_path, ""))
 
 
-@pytest.mark.parametrize("marker", [".obsidian", ".git", ".hg"])
+@pytest.mark.parametrize("marker", [".obsidian", ".git", ".hg", ".git file"])
 def test_a_vault_or_repository_stops_the_walk(tmp_path, marker):
     (tmp_path / "prosefix.toml").write_text('target = "uk"\ncache = "c.json"\n')     # a stray parent file
     vault = tmp_path / "vault"
-    (vault / marker).mkdir(parents=True)
+    if marker == ".git file":                       # a worktree or submodule
+        vault.mkdir()
+        (vault / ".git").write_text("gitdir: /elsewhere\n")
+    else:
+        (vault / marker).mkdir(parents=True)
     (vault / "prosefix.toml").write_text('voice = "own"\n')
     (vault / "notes").mkdir()
     find_project.cache_clear()
