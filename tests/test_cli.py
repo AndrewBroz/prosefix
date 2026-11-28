@@ -786,3 +786,46 @@ def test_json_output_is_what_a_write_gives(tmp_path, capsys):
     assert outputs == {"--llm auto": ("We like the Color of it.\n", ["capitalized"]),
                        "--llm none": ("We like the Color of it.\n", ["capitalized"]),
                        "--llm none --no-cache": ("We like the Colour of it.\n", [])}
+
+
+def test_settings_reports_each_notes_target_and_guide_without_running(tmp_path, capsys, monkeypatch):
+    def no_model(*a, **k):
+        raise AssertionError("--settings must not look for a model")
+    monkeypatch.setattr("prosefix.cli.resolve_endpoint", no_model)
+    monkeypatch.setattr("prosefix.engine.process", no_model)
+    (tmp_path / "prosefix.toml").write_text("")
+    (tmp_path / "us.md").write_text("The color of it.\n")
+    (tmp_path / "uk.md").write_text("The colour of the programme in the centre.\n")
+    (tmp_path / "ap.md").write_text("---\nprosefix: {style: ap}\n---\nText.\n")
+    (tmp_path / "off.md").write_text("---\nprosefix: off\n---\nText.\n")
+    assert main(["--settings", "--json", str(tmp_path), str(tmp_path / "nope.md")]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["schema"] == 1 and doc["prosefix"] == __version__
+    got = {Path(f["path"]).name: f for f in doc["files"]}
+    assert set(got["us.md"]) == {"path", "status", "reason", "settings"}
+    s = got["uk.md"]["settings"]
+    assert (s["target"], s["target_source"], s["style"], s["guide"], s["style_source"]) == (
+        "uk", "detected", None, "oxford", "default")
+    assert (got["ap.md"]["settings"]["guide"], got["ap.md"]["settings"]["style_source"]) == ("ap", "front matter")
+    assert got["us.md"]["status"] == "ok" and got["us.md"]["settings"]["guide"] == "chicago"
+    assert (got["off.md"]["status"], got["off.md"]["reason"]) == ("skipped", "prosefix: off")
+    assert got["nope.md"]["status"] == "error"
+    assert main(["--settings", "--json", "--target", "uk", str(tmp_path / "us.md")]) == 0
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    assert (f["settings"]["target"], f["settings"]["target_source"], f["settings"]["guide"]) == ("uk", "flag", "oxford")
+
+
+def test_settings_in_a_terminal(tmp_path, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    (tmp_path / "uk.md").write_text("The colour of the programme in the centre.\n")
+    assert main(["--settings", str(tmp_path / "uk.md")]) == 0
+    out = capsys.readouterr().out
+    assert out == f"{tmp_path / 'uk.md'}: uk (detected), oxford (default for uk)\n"
+
+
+def test_json_settings_name_the_guide(tmp_path, capsys):
+    p = tmp_path / "n.md"
+    p.write_text("Text.\n")
+    main([str(p), "--json", "--llm", "none", "--no-cache"])
+    s = json.loads(capsys.readouterr().out)["files"][0]["settings"]
+    assert (s["guide"], s["style_source"]) == ("chicago", "default")

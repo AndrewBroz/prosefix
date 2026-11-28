@@ -16,15 +16,20 @@ def utf16_offsets(text: str) -> list[int]:
     return out
 
 
-def file_entry(r) -> dict:
-    s = r.settings
-    entry = {"path": r.path, "status": r.status, "reason": r.reason,
-             "settings": {"target": s.target, "style": s.style, "only": list(s.only),
-                          "skip": sorted(s.skip), "target_source": s.target_source}}
+def settings(s) -> dict:
+    """A file's settings: `style` as set, or null, and `guide`, the style guide in use;
+    each with where it came from."""
+    out = {"target": s.target, "style": s.style, "only": list(s.only), "skip": sorted(s.skip),
+           "target_source": s.target_source, "guide": s.guide, "style_source": s.style_source}
     if s.detected is not None:
-        entry["settings"]["detected"] = {"uk": s.detected[0], "us": s.detected[1]}
+        out["detected"] = {"uk": s.detected[0], "us": s.detected[1]}
     if not s.variety_conversion:
-        entry["settings"]["variety_conversion"] = False
+        out["variety_conversion"] = False
+    return out
+
+
+def file_entry(r) -> dict:
+    entry = {"path": r.path, "status": r.status, "reason": r.reason, "settings": settings(r.settings)}
     if r.status == "error":
         return entry
     entry["input_sha256"] = hashlib.sha256(r.original.encode("utf-8")).hexdigest()

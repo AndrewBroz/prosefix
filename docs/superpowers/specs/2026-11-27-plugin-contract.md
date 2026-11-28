@@ -23,7 +23,7 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.3.3** (2026-11-28) stops reporting changes that edit nothing, marked "0.3.3" below. Before, a comma put in by one run and taken out by the next was listed as an insertion and an empty change superseding it.
 
-**0.4.0** (2026-11-28) lets `--decide` keep a change the user undid and forget earlier decisions, marked "0.4.0" below. It supports [revision sessions](../../../../obsidian-prosefix/docs/superpowers/specs/2026-11-28-revision-sessions.md): a change the user undid stays undone, and undoing a run forgets the decisions made in it.
+**0.4.0** (2026-11-28) lets `--decide` keep a change the user undid and forget earlier decisions, and adds `prosefix --settings --json` and the `guide` and `style_source` settings, all marked "0.4.0" below. It supports [revision sessions](../../../../obsidian-prosefix/docs/superpowers/specs/2026-11-28-revision-sessions.md): a change the user undid stays undone, and undoing a run forgets the decisions made in it.
 
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
@@ -80,7 +80,7 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
 
 ```json
 {"type":"file","path":"/v/Drafts/essay.md","status":"changed","reason":"","input_sha256":"9f2c…",
- "settings":{"target":"uk","style":"oxford","only":["style","proof"],"skip":[],"target_source":"detected","detected":{"uk":6,"us":0}},
+ "settings":{"target":"uk","style":null,"only":["style","proof"],"skip":[],"target_source":"detected","guide":"oxford","style_source":"default","detected":{"uk":6,"us":0}},
  "changes":[{"id":"s1","pass":"stylefix","check":"Spelling.Variant","start":10,"end":16,"line":3,"before":"color","after":"colour","reason":"…","decided_by":"rule","confidence":1.0,"depends_on":[]}],
  "review":[
    {"pass":"stylefix","line":12,"kind":"undecided","check":"ambiguous","message":"Keep 'license', or change it to 'licence'?",
@@ -136,6 +136,25 @@ An answer settles any other question on the same place in the note (0.3.1). Afte
 It writes each decision into the cache that `path` resolves to: the project cache from the settings file, or the user cache. On success it prints `{"written":3,"forgotten":0,"keys":["3b9e…","…","…"],"caches":["/v/.prosefix/cache.json"]}` and exits 0. `keys` (0.4.0) has one key per decision, in the order given: the question's key for an answer, the keep's own key for a keep, and the forgotten key for a forget. A keep's key is the same whenever the same keep is sent again. `written` counts answers and keeps; `forgotten` counts the entries removed. Malformed input prints `{"error":"…"}` and exits 2.
 
 After `--decide`, the plugin runs `prosefix --json-lines --llm cached PATH`. That run applies the answers and reports the remaining questions.
+
+### `prosefix --settings --json PATH...` (0.4.0)
+
+It resolves each file's settings, as a run would, and runs no passes. It takes the same paths and flags as a run: directories are walked, excludes apply, and `--target`, `--style`, `--only` and `--skip` count. It looks for no model and starts no LanguageTool, so it is quick on a folder. It prints one document:
+
+```json
+{"schema":1,"prosefix":"0.4.0","files":[
+  {"path":"/v/Drafts/essay.md","status":"ok","reason":null,
+   "settings":{"target":"uk","style":null,"only":["style","proof"],"skip":[],"target_source":"detected","guide":"oxford","style_source":"default","detected":{"uk":6,"us":0}}},
+  {"path":"/v/notes.md","status":"skipped","reason":"prosefix: off","settings":{…}},
+  {"path":"/v/gone.md","status":"error","reason":"no such file","settings":{…}}]}
+```
+
+`status` is `ok`, `skipped` (front matter `prosefix: off`) or `error`; an error's `settings` are the defaults. It exits 0. `settings` is the object a run reports. Two of its fields are new in 0.4.0, in every run's `settings` too:
+
+- `guide`: the style guide the passes use, which is `style` when it is set, else the target's default (`chicago` for us, `oxford` for uk). `style` stays the value as set, null when automatic.
+- `style_source`: where `style` came from: `flag`, `front matter`, `project` or `default`.
+
+So the plugin can label an automatic guide "Automatic (Oxford)" before a run, and again when the target changes.
 
 ### `prosefix --doctor --json`
 
