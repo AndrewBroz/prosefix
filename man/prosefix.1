@@ -557,6 +557,15 @@ found from the context: after a title, written capitalized elsewhere in the
 note, or joined by "and" to a name. Code, links, tags, tables and file names
 are never changed. No tools needed; LanguageTool adds the proper nouns.
 .TP
+.B confusables
+Confusable words, on by default: its/it's, their/there/they're,
+your/you're, whose/who's and then/than. A model decides each occurrence
+whose neighbouring words leave doubt
+.RI ( "given that it's grading is automated" ", " "Their going home" );
+one they make clearly right
+.RI ( "it's a" ", " "its own" ", " "there is" ", " "more than" )
+isn't asked about. Without a model it does nothing.
+.TP
 .B compounds
 Open, hyphenated or closed compounds. A model.
 .TP

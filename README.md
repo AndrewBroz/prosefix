@@ -31,9 +31,9 @@ Without Homebrew, install the tools you want. prosefix runs every tier whose req
 | missing | skipped | still runs |
 |---|---|---|
 | [Vale](https://vale.sh) (`brew install vale`) | `variety`, `guide`, `ambiguous`, `numbers` | `serial-comma`, `abbreviations`, `punctuation`, and all of the proof pass |
-| [LanguageTool](https://languagetool.org) (`brew install languagetool`) | `mechanical`, `adjudicated` | `hygiene`, `basics`, `capitals`, `compounds`, `commas` |
+| [LanguageTool](https://languagetool.org) (`brew install languagetool`) | `mechanical`, `adjudicated` | `hygiene`, `basics`, `capitals`, `confusables`, `compounds`, `commas` |
 | [typos](https://github.com/crate-ci/typos) (`brew install typos-cli`) | `typos` | everything else |
-| a model | decisions that need judgement, `commas` | rule-based tiers; undecided items are listed for review (see [Questions without a model](#first-run)) |
+| a model | decisions that need judgement, `confusables`, `commas` | rule-based tiers; undecided items are listed for review (see [Questions without a model](#first-run)) |
 
 ## First run
 
@@ -151,9 +151,11 @@ prosefix:
 
 or opt out with `prosefix: off`. Only `target`, `style`, `only` and `skip` are allowed there. Flags beat front matter, which beats the project file; when none of them sets a target, the note's own spelling decides (see [Which English](#which-english)).
 
-The tiers are `variety`, `guide`, `ambiguous`, `numbers`, `serial-comma`, `abbreviations`, `punctuation` (style) and `hygiene`, `mechanical`, `basics`, `typos`, `adjudicated`, `capitals`, `compounds`, `commas` (proof).
+The tiers are `variety`, `guide`, `ambiguous`, `numbers`, `serial-comma`, `abbreviations`, `punctuation` (style) and `hygiene`, `mechanical`, `basics`, `typos`, `adjudicated`, `capitals`, `confusables`, `compounds`, `commas` (proof).
 
 `capitals` is on by default. It fixes clear cases outright: a lower-case word that starts a sentence ("the meeting ran late. we left" becomes "The meeting ran late. We left"), and a proper noun whose lower-case form is in no dictionary ("paris", "june", "shakespearean", "hong kong"). The model decides ambiguous ones: a name that is also a common word ("john", "bill", "york"), a word after "etc." or "U.S.", and a sentence start it doesn't know ("npm"). It finds lower-case names LanguageTool misses from the context: after a title ("Dr. smith"), written capitalized elsewhere in the note, or joined by "and" to a name. Without a model, these become questions. It never touches code, links, tags, tables or file names. Turn it off with `--skip capitals`, `skip = ["capitals"]` or `skip: [capitals]` in a note's front matter.
+
+`confusables` is on by default. It asks the model about its/it's, their/there/they're, your/you're, whose/who's and then/than wherever the neighbouring words leave doubt: "given that it's grading is all automated" becomes "its grading", and "Their going home" becomes "They're going home". An occurrence the neighbours make clearly right ("it's a", "its own", "there is", "more than") isn't asked about. Without a model it does nothing, since most occurrences are right. Turn it off with `--skip confusables`, `skip = ["confusables"]` or `skip: [confusables]` in a note's front matter.
 
 ## JSON
 
