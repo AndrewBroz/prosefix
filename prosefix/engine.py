@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from adjudicate import Annotation, Cache, Change, ReviewItem, Skipped, compose, derive_changes
+from adjudicate.context import sentence_context
 from proofix import api as proof
 from proofix import lt as proof_lt
 from proofix.commas import CommaCache
@@ -25,10 +26,10 @@ from .settings import FRONT, PROOF_TIERS, STYLE_TIERS, Settings
 
 class _Flushable:
     """Written once, at the end of the run, and only if the data changed. A new
-    decision changes it. So does _carry_over or process, when they move, settle
-    or retire an answer from --decide; that happens in every output mode, --json,
-    --diff and --check included. Otherwise preview modes and read-only projects
-    never write the cache."""
+    decision changes it. So do _carry_over and process, when they move, settle or
+    retire an answer from --decide, and _reuse_model_answers. That happens in every
+    output mode, --json, --diff and --check included. Otherwise preview modes and
+    read-only projects never write the cache."""
 
     def _mark_clean(self):
         self._saved = copy.deepcopy(self.data)
@@ -238,15 +239,19 @@ def process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
     answer. With it, answers whose keys changed are carried over (see _carry_over)
     and the file is processed again until none is, at most MAX_CARRIES times.
     Then no answer for the note is pending: an answer gets one chance, so a
-    stale one never answers a question the user did not."""
+    stale one never answers a question the user did not. A model's answer that a
+    change beside it re-keyed is kept too (see _reuse_model_answers)."""
     carry = path is not None and isinstance(caches.cache, SharedCache)
     used: list[dict] = []          # this call's applied answers, kept across its runs
     before: set[str] | None = None
     for carries in range(MAX_CARRIES + 1):
         result, asked = _process(label, text, settings, endpoint, caches, replay, parallel, lt)
         before = asked if before is None else before
-        if not (carry and carries < MAX_CARRIES
-                and _carry_over(result, path, caches.cache, used, before)):
+        if carries == MAX_CARRIES:
+            break
+        moved = carry and _carry_over(result, path, caches.cache, used, before)
+        reused = _reuse_model_answers(result, caches.cache)
+        if not (moved or reused):
             break
     if carry:
         note = str(path)
@@ -330,6 +335,49 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
         del e["pending"]
         moved = True
     return moved or bool(settled)
+
+
+def _reuse_model_answers(result: FileResult, cache: Cache) -> bool:
+    """Stores the model's answer for an open question whose key a change beside it altered.
+
+    A key hashes the item's sentence and the sentences beside it. So a change in one
+    sentence, an applied answer above all, re-keys the questions next to it, and
+    without a model each comes back unanswered. The model's answer from earlier in
+    this call still holds: it was looked up, its word is the question's word, and its
+    own sentence is the question's sentence. It is stored under the new key when the
+    answers found agree. --llm none reads no model answers, so it reuses none.
+
+    Returns whether the cache changed, so the file must be processed again."""
+    if not isinstance(cache, SharedCache) or isinstance(cache, UserAnswers):
+        return False
+    open_ = [q for q in result.review if q.options and q.start is not None and q.key not in cache.data]
+    if not open_:
+        return False
+    words = {result.output[q.start:q.end] for q in open_}
+    found: dict[str, list[dict]] = {}       # the model's answers looked up in this call, by word
+    for k in list(cache.looked_up):         # other workers add keys meanwhile
+        e = cache.data.get(k)
+        if (e and e.get("word") in words and e.get("decided_by") != "user"
+                and isinstance(e.get("choice"), str) and e.get("context", "").count("[[") == 1):
+            found.setdefault(e["word"], []).append(e)
+    stored = False
+    for q in open_:
+        word = result.output[q.start:q.end]
+        own = sentence_context(result.output, q.start, q.end, radius=0)
+        choices = {e["choice"]: e for e in found.get(word, ()) if _own_sentence(e) == own}
+        if len(choices) == 1:
+            cache.data[q.key] = dict(next(iter(choices.values())))
+            stored = True
+    return stored
+
+
+def _own_sentence(entry: dict) -> str:
+    """The sentence of a cached answer's item, from its stored context: the item's
+    sentence and its neighbours, the item marked [[...]]."""
+    marked = entry["context"]
+    s = marked.index("[[")
+    plain = marked.replace("[[", "", 1).replace("]]", "", 1)
+    return sentence_context(plain, s, s + len(entry["word"]), radius=0)
 
 
 def _answered_place(e: dict, result: FileResult) -> tuple[int, int] | None:
