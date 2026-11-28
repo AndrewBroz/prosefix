@@ -227,7 +227,7 @@ These changes are additive. Schema 1 consumers keep working, and the plugin requ
 
 ### Repositories and packaging
 
-- A new repo, `~/Code/prosefix-obsidian`, set up with the obsidian-plugin-setup skill:
+- A new repo, `AndrewBroz/obsidian-prosefix` (checked out at `~/Code/prosefix-obsidian`), set up with the obsidian-plugin-setup skill:
   - lint that matches the directory scan;
   - end-to-end tests in real Obsidian (wdio-obsidian-service);
   - a sandboxed Obsidian for debugging;
