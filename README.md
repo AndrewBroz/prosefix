@@ -59,11 +59,13 @@ prosefix --doctor     # tools found or missing, the endpoint, the settings file 
 
 The endpoint comes from flags, `PROSEFIX_LLM_*` / `ADJUDICATE_LLM_*` environment variables, `~/.config/prosefix/config.toml` and `~/.config/adjudicate/config.toml`, never from a project file. Without a model, all rule-based tiers still run.
 
-**Questions without a model.** Some items need judgement but have a likely answer: a capitalised swap (`Color` to `Colour`), a serial comma, a number the guide may spell out, an abbreviation that may end a sentence, and a comma or full stop at a closing quote. Without a model, prosefix asks about each one whenever it can store your answer, that is, whenever it uses a decision cache. The question is listed for review, and the text is left as written. `--llm none` and `--no-cache` store nothing, so they do not ask: they apply the capitalised swap and list the others as plain review items. Before 0.3.0, only `--llm cached` asked.
+**Questions without a model.** Some items need judgement but have a likely answer: a capitalised swap (`Color` to `Colour`), a serial comma, a number the guide may spell out, an abbreviation that may end a sentence, and a comma or full stop at a closing quote. Without a model, prosefix asks about each one whenever it can store your answer, that is, whenever it uses a decision cache. The question is listed for review, and the text is left as written. `--no-cache` reads and stores nothing, so it does not ask: it applies the capitalised swap and lists the others as plain review items. Before 0.3.0, only `--llm cached` asked.
+
+**`--llm none`** contacts no model and reads only your own answers from the cache, never the model's. It applies them and asks the same questions as `--llm cached`, so the two write the same text when the cache holds only your answers. Before 0.3.1 it read no cache at all.
 
 ### Which English
 
-When nothing sets the variety (no `--target`, no project `target`, no front matter `prosefix: {target: …}` or `lang:`), prosefix reads the note and keeps the variety it is already written in. It counts the distinct words that only one variety spells that way (`colour`, `programme`, `finalise` against `color`, `program`, `finalize`), outside code and quotations; names, words in your accept lists and words both varieties accept do not count. Two or more British words, and at least twice as many as American ones, mean UK; the same the other way means US. A note with words of both varieties but no clear majority keeps its spellings as written (no variety conversion; everything else follows the US default), and a note with no such words at all uses US. The per-file line says which:
+When nothing sets the variety (no `--target`, no project `target`, no front matter `prosefix: {target: …}` or `lang:`), prosefix reads the note and keeps the variety it is already written in. It counts the distinct words that only one variety spells that way (`colour`, `programme`, `finalise` against `color`, `program`, `finalize`), outside code and quotations; names, words in your accept lists and words both varieties accept do not count. Two or more British words, and at least twice as many as American ones, mean UK; the same the other way means US. A note with such words but no clear majority keeps its spellings, its outer quote marks and the order of its dates as written (no variety conversion; everything else follows the US default), and a note with no such words at all uses US. The per-file line says which:
 
 ```text
 prosefix: draft.md: en-GB (detected) · 6 change(s), 4 for review
@@ -162,25 +164,26 @@ The tiers are `variety`, `guide`, `ambiguous`, `numbers`, `serial-comma`, `abbre
 - `start` and `end`: UTF-16 offsets into `output`, not into the input, left out when they cannot be placed there;
 - `options`: the replacements on offer (keeping the text as written is always possible, and never listed);
 - `suggestion`: the model's pick even when it was too unsure to apply it, or null;
-- `confidence` and `reason`;
+- `message`: the question in plain words, such as `Keep 'monday', or change it to 'Monday' or 'today'?`;
+- `confidence` and `reason`: the model's reason, or why no model answered (`no model configured` or `model error`);
 - `explain`: a sentence or two on the rule, for the person answering, when the question has one;
 - `key`: what `--decide` takes.
 
-**One line per file.** `prosefix --json-lines` writes nothing to the notes either. It prints one line per file, `"type": "file"` followed by the file's entry, as each file finishes, in any order. Then it prints one `"type": "summary"` line with `schema`, `prosefix`, `endpoint` and `skipped`. Each line is compact JSON in ASCII. A file that fails, including a path that does not exist, gets a line with `"status": "error"`, and the exit status stays 0. A `--report` file that cannot be written makes it 2.
+**One line per file.** `prosefix --json-lines` writes nothing to the notes either. It prints one line per file, `"type": "file"` followed by the file's entry, as each file finishes, in any order. Then it prints one `"type": "summary"` line with `schema`, `prosefix`, `endpoint` and `skipped`. `endpoint` is null when no model is used. Otherwise it has `url`, `model`, `source` and `error`: null, or the run's first model failure, given once rather than in every question. Each line is compact JSON in ASCII. A file that fails, including a path that does not exist, gets a line with `"status": "error"`, and the exit status stays 0. A `--report` file that cannot be written makes it 2.
 
 **Answers.** `prosefix --decide` reads answers as JSON on stdin and stores each in the cache that its note's path uses:
 
 ```json
 {"decisions":[
   {"path":"/v/essay.md","key":"3b9e0c1d2a4f5e6a7b8c9d0e","choice":"licence",
-   "word":"license","options":["licence","license"]},
+   "word":"license","options":["licence","license"],"start":118,"end":125},
   {"path":"/v/essay.md","key":"…","choice":"KEEP"},
   {"path":"/v/notes.md","key":"…","choice":{"text":"licensed"}}]}
 ```
 
 `choice` is one of the options, `"KEEP"` to keep the text as written, or `{"text": …}` for your own words. It prints `{"written": 3, "caches": [...]}`. Malformed input prints `{"error": "…"}`, stores nothing and exits 2. The next run with the cache applies the answers, for example `prosefix --json-lines --llm cached /v/essay.md`.
 
-One answer can change the sentence of another question in the same note, and so that question's key. `word` is the text at the question's `start`:`end` in `output`. With `word` and `options`, prosefix carries such an answer over: an answer the run did not use moves to the one open question in the same note with the same word and options, and the note runs again, up to three times. An answer gets one chance to move: the next run of its note, normally the cached run right after `--decide`. An answer can also raise a question about the word it put in (`licence`, once chosen over `license`); prosefix answers that question `KEEP`.
+One answer can change the sentence of another question in the same note, and so that question's key. `word` is the text at the question's `start`:`end` in `output`. With `word` and `options`, prosefix carries such an answer over: an answer the run did not use moves to the one open question in the same note with the same word and options, and the note runs again, up to three times. An answer gets one chance to move: the next run of its note, normally the cached run right after `--decide`. An answer also settles any other question on the same place, from either pass: once you choose `licence` over `license`, or keep `license`, prosefix doesn't ask whether that word should be the other one. It answers such a question `KEEP`. `start` and `end`, the question's UTF-16 offsets in `output`, give the place. Without them, only a question on the word an answer put in, with the same options, is settled.
 
 Known limits: an answer to a proofix compound question applies to every occurrence of that form. An answer whose edit overlaps a stylefix edit loses to it and is dropped without notice. An answer without `word` and `options` is not carried over.
 
@@ -190,7 +193,7 @@ Known limits: an answer to a proofix compound question applies to every occurren
 - `prosefix --check-endpoint --json [--url URL] [--model NAME]`: tests the endpoint and gives `ok`, `url`, `model`, `models`, `model_info`, `latency_ms` and `error`. `model_info` lists each model's `id` and `created` (Unix seconds, or null) in the server's order. It exits 1 when the test fails.
 - `prosefix --setup --url URL [--model NAME] [--thinking-switch] --json`: tests the endpoint and, only if the test passes, writes `~/.config/prosefix/config.toml` with mode 0600. It gives `ok`, `written`, `url`, `model` and `error`, and exits 1 when nothing was written.
 
-`--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the one saved in prosefix's config file uses the saved key (`api_key`, or `api_key_env` by name), timeout and thinking switch, so a change of model keeps them. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
+`--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the configured endpoint's uses its key, timeout and thinking switch, so a change of model keeps them. The configured endpoint is the one a plain run uses: from prosefix's config file, adjudicate's (`~/.config/adjudicate/config.toml`) or the `PROSEFIX_LLM_*` and `ADJUDICATE_LLM_*` variables. `--setup` writes a key that came from a variable as `api_key_env` naming it, never as its value. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
 
 ## License
 

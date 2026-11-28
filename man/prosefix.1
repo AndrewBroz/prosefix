@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.3.0" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.3.1" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -181,7 +181,10 @@ local Ollama.
 apply decisions already in the cache and never contact a model; items not in
 the cache are left as written and reported.
 .B none:
-rules only; the cache is neither read nor written, so nothing is asked (see
+never contact a model and read only your own answers from the cache, never
+the model's; it applies them and asks what
+.B cached
+asks (see
 .BR "REVIEW ITEMS" ).
 .TP
 .B \-\-url \fIURL\fR
@@ -195,9 +198,8 @@ Model name at the endpoint.
 Seconds per model request.
 .TP
 .B \-\-no\-cache
-Neither read nor write the decision cache. As with
-.BR "\-\-llm none" ,
-nothing is asked without a model.
+Neither read nor write the decision cache. Nothing is asked without a model:
+the capitalised swaps apply and other items are listed for review.
 .TP
 .B \-\-require \fITOOL\fR,...
 Exit 2 if any of
@@ -314,9 +316,9 @@ Capitalised words, words in the accept lists and words both varieties accept
 do not count, and a word counts once however often it appears. Two or more
 UK words and at least twice as many UK as US words mean UK; two or more US
 words and at least twice as many US as UK words mean US. Words of both
-varieties without such a majority leave the variety spellings as written: the
-spelling conversion is skipped for that note (everything else follows the US
-default). With no such words at all, the target is US. The per-file line
+varieties without such a majority leave the variety spellings, the outer
+quote marks and the order of dates as written: that conversion is skipped
+for the note (everything else follows the US default). With no such words at all, the target is US. The per-file line
 says which:
 .PP
 .RS
@@ -372,13 +374,13 @@ that need judgement but have a likely answer: a capitalised swap (Color to
 Colour), a serial comma, a number the guide may spell out, an abbreviation
 that may end a sentence, and a comma or full stop at a closing quote. The
 text is left as written.
-.B "\-\-llm none"
-and
 .B \-\-no\-cache
-store nothing, so they do not ask: they apply the capitalised swap and list
-the others as plain review items. Before 0.3.0, only
+reads and stores nothing, so it does not ask: it applies the capitalised swap
+and lists the others as plain review items. Before 0.3.0, only
 .B "\-\-llm cached"
-asked.
+asked. Before 0.3.1,
+.B "\-\-llm none"
+did not ask either.
 .PP
 The per-file and total lines go to standard output when the files are on
 disk, and to standard error when standard input is read (standard output then
@@ -557,7 +559,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.3.0",
+{"schema": 1, "prosefix": "0.3.1",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",
@@ -685,8 +687,13 @@ and never listed.
 .B suggestion
 The model's pick, even when it was too unsure to apply it, or null.
 .TP
+.B message
+The question in plain words, for example
+"Keep 'monday', or change it to 'Monday' or 'today'?".
+.TP
 .BR confidence ", " reason
-The model's confidence (or null) and its reason.
+The model's confidence (or null) and its reason, or why no model answered:
+"no model configured" or "model error".
 .TP
 .B explain
 A sentence or two on the rule, for the person answering. Left out when the
@@ -715,6 +722,18 @@ holds
 .B endpoint
 and
 .BR skipped .
+.B endpoint
+is null when no model is used; otherwise it has
+.BR url ,
+.BR model ,
+.B source
+and
+.BR error :
+null, or the run's first model failure, given once rather than in every
+question. The
+.B \-\-json
+document holds the same
+.BR endpoint .
 Each line is ASCII, with other characters escaped, so a line break in the
 stream always ends a line. A file that fails, including a path that does not
 exist (reason "no such file"), gets a line with status
@@ -732,7 +751,8 @@ reads answers as JSON on standard input:
 .nf
 {"decisions": [
   {"path": "/v/essay.md", "key": "3b9e0c1d2a4f5e6a7b8c9d0e",
-   "choice": "licence", "word": "license", "options": ["licence", "license"]},
+   "choice": "licence", "word": "license", "options": ["licence", "license"],
+   "start": 118, "end": 125},
   {"path": "/v/essay.md", "key": "...", "choice": "KEEP"},
   {"path": "/v/notes.md", "key": "...", "choice": {"text": "licensed"}}]}
 .fi
@@ -754,8 +774,16 @@ for your own words.
 in
 .BR output )
 and
-.B options
-are optional; copy them from the question. Each answer is stored with the
+.BR options ,
+.B start
+and
+.B end
+are optional; copy them from the question.
+.B start
+and
+.B end
+are its UTF-16 offsets in
+.BR output . Each answer is stored with the
 note's path in the cache that path uses: the project cache from its
 settings file, or the user cache. Every decision is checked before any is
 stored. On success prosefix prints
@@ -784,8 +812,14 @@ and
 .B \-\-check
 included.
 An
-applied answer can also raise a question about the word it put in (licence,
-once chosen over license); prosefix answers that question KEEP. Plain
+answer also settles any other question on the same place, from either pass:
+once licence is chosen over license, or license kept, prosefix does not ask
+whether that word should be the other one, and answers such a question KEEP.
+.B start
+and
+.B end
+give the place; without them, only a question on the word an answer put in,
+with the same options, is settled. Plain
 standard input without
 .B \-\-stdin\-filename
 has no path, so its answers are never carried over.
@@ -886,15 +920,20 @@ Without
 .BR \-\-key\-stdin ,
 a
 .B \-\-url
-equal to the url in prosefix's config file uses that file's api_key or
-api_key_env, timeout and thinking_switch, both in
+equal to the configured endpoint's uses its api_key or api_key_env, timeout
+and thinking_switch, both in
 .B \-\-check\-endpoint \-\-json
 and in
 .BR "\-\-setup \-\-url" ,
 so a change of model keeps them.
+The configured endpoint is the one a plain run uses: from prosefix's config
+file, adjudicate's, or the PROSEFIX_LLM_* and ADJUDICATE_LLM_* variables
+(see
+.BR ENVIRONMENT ).
 .B \-\-setup
-saves api_key_env as the variable's name, never its value; the test uses
-the variable when it is set. A different
+saves api_key_env as the variable's name, never its value, and saves a key
+from PROSEFIX_LLM_KEY or ADJUDICATE_LLM_KEY as api_key_env naming it; the
+test uses the variable when it is set. A different
 .B \-\-url
 gets no key. A trailing slash and a trailing /chat/completions are removed
 from

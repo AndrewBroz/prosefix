@@ -430,6 +430,13 @@ def test_undecided_variety_leaves_both_spellings():
     assert "color" in run(text, target="us").output
 
 
+
+def test_undecided_variety_leaves_quote_marks_and_dates():
+    # After an answer tips a British note to unclear, its single quotes must not turn double.
+    text = "She called it \u2018the best weekend\u2019, on 5 December 2026.\n"
+    assert run(text, target="us", variety_conversion=False).output == text
+    assert run(text, target="us").output == "She called it \u201cthe best weekend,\u201d on December 5, 2026.\n"
+
 def test_model_removed_double_is_labelled_by_the_model(monkeypatch):
     from adjudicate.llm import Endpoint
 

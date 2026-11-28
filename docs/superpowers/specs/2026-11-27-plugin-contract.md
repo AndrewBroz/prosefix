@@ -15,6 +15,7 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 **0.3.1** (2026-11-27) fixes what the plugin's pass with the real CLI found. It changes the following, each marked "0.3.1" below:
 
 - `--llm none` applies the user's answers and asks the same questions as `--llm cached`.
+- A note whose variety is unclear keeps its outer quote marks and the order of its dates, as it already kept its variety spellings. An answer that tips a British note to unclear no longer turns its single quotes double.
 - A question's `message` is a plain question for a person.
 - A model failure is reported once, in the summary's `endpoint.error`.
 - The saved-key rule covers whichever config file gave the endpoint, adjudicate's included.
