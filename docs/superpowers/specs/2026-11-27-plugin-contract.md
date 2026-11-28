@@ -93,6 +93,7 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
  "skipped":[{"what":"vale","why":"not installed","fix":"brew install vale"}]}
 ```
 
+- `settings.skip` lists the tiers skipped, from flags, the project file and front matter. The tier `capitals` (prosefix 0.4.0, proofix 0.9.0) fixes capital letters and is on by default. The plugin's "Fix capital letters" setting, when off, passes `--skip capitals`. Its changes and questions carry `check: "capitals"`.
 - `status` is one of `changed`, `unchanged`, `skipped` or `error`. For `error`, only `path`, `status`, `reason` and `settings` are present.
 - `changes` have offsets into the input, as in schema 1. They are the composed changes from input to `output`.
 - A change that lists `depends_on` supersedes the changes it names; those are listed but not applied. The changes no other change supersedes, applied to the input, give `output`.

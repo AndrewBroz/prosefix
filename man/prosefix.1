@@ -543,6 +543,20 @@ Misspellings. typos.
 .B adjudicated
 Model-checked corrections from LanguageTool. LanguageTool and a model.
 .TP
+.B capitals
+Capital letters, on by default. A lower-case word that clearly starts a
+sentence is capitalized, as is a proper noun LanguageTool flags whose
+lower-case form is in no dictionary
+.RI ( paris ", " "hong kong" ).
+A model decides a name that is also a common word
+.RI ( john ", " bill ", " york ),
+a word after "etc." or "U.S." and a sentence start no dictionary knows
+.RI ( npm );
+without a model they are questions. Lower-case names LanguageTool misses are
+found from the context: after a title, written capitalized elsewhere in the
+note, or joined by "and" to a name. Code, links, tags, tables and file names
+are never changed. No tools needed; LanguageTool adds the proper nouns.
+.TP
 .B compounds
 Open, hyphenated or closed compounds. A model.
 .TP

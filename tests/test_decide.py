@@ -254,12 +254,13 @@ def test_answer_that_capitalises_a_word_applies(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")
     (tmp_path / "prosefix.toml").write_text("")
     p = tmp_path / "n.md"
-    p.write_text("We met on monday at noon.\n")
+    # "french" is a question ("to french" is a verb); "monday" would be capitalized outright
+    p.write_text("She speaks french at home.\n")
     f = run_json(p, capsys)
-    [q] = [q for q in questions(f) if word(f, q) == "monday"]
-    assert decide(monkeypatch, capsys, {"decisions": [answer(p, f, q, "Monday")]})[0] == 0
+    [q] = [q for q in questions(f) if word(f, q) == "french"]
+    assert decide(monkeypatch, capsys, {"decisions": [answer(p, f, q, "French")]})[0] == 0
     f = run_json(p, capsys)
-    assert f["output"] == "We met on Monday at noon.\n"
+    assert f["output"] == "She speaks French at home.\n"
     assert [c["decided_by"] for c in f["changes"]] == ["user"]
 
 
