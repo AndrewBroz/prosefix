@@ -211,3 +211,97 @@ def test_guide_and_where_the_style_came_from(tmp_path):
         "ap", "front matter")
     flagged = resolve(tmp_path / "n.md", fm, {"style": "chicago"}, p)
     assert (flagged.guide, flagged.style_source) == ("chicago", "flag")
+
+
+def test_voice_and_conventions_default_to_plain_and_none(tmp_path):
+    s = resolve(tmp_path / "n.md", "Text.\n", {}, proj(tmp_path, ""))
+    assert (s.voice, s.voice_source, s.conventions) == ("plain", "default", {})
+
+
+def test_voice_and_conventions_from_each_layer(tmp_path):
+    proj(tmp_path, 'voice = "own"\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('voice = "plain"\nserial_comma = "always"\n')
+    s = resolve(sub / "n.md", "Text.\n", {}, find_project(sub / "n.md"))
+    assert (s.voice, s.voice_source, s.conventions) == ("plain", "project", {"serial_comma": "always"})
+    s = resolve(tmp_path / "n.md", "---\nprosefix: {voice: plain}\n---\nText.\n", {},
+                find_project(tmp_path / "n.md"))
+    assert (s.voice, s.voice_source) == ("plain", "front matter")
+    s = resolve(tmp_path / "n.md", "---\nprosefix: {voice: plain, numbers: words}\n---\nText.\n",
+                {"voice": "own", "quote_punctuation": "logical"}, find_project(tmp_path / "n.md"))
+    assert (s.voice, s.voice_source) == ("own", "flag")
+    assert s.conventions == {"numbers": "words", "quote_punctuation": "logical"}
+
+
+def test_nested_settings_files_layer_nearest_wins_key_by_key(tmp_path):
+    proj(tmp_path, 'target = "uk"\nstyle = "oxford"\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('style = "chicago"\n')
+    p = find_project(sub / "n.md")
+    assert (p.root, p.source) == (tmp_path, sub / "prosefix.toml")
+    s = resolve(sub / "n.md", "Text.\n", {}, p)
+    assert (s.target, s.style, s.project) == ("uk", "chicago", sub / "prosefix.toml")
+    assert s.cache == tmp_path / ".prosefix" / "cache.json"         # the topmost file's root
+
+
+def test_a_folder_file_replaces_the_vaults_skip(tmp_path):
+    proj(tmp_path, 'skip = ["commas", "numbers"]\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('skip = ["compounds"]\n')
+    s = resolve(sub / "n.md", "Text.\n", {}, find_project(sub / "n.md"))
+    assert s.skip == frozenset({"compounds"})                       # lists are replaced, not merged
+
+
+def test_only_the_top_file_sets_the_cache(tmp_path):
+    proj(tmp_path, 'cache = "c/cache.json"\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('cache = "mine.json"\n')
+    find_project.cache_clear()
+    with pytest.raises(SettingsError, match=r"docs/prosefix.toml: only the topmost settings file"):
+        find_project(sub / "n.md")
+    (sub / "prosefix.toml").write_text("")
+    find_project.cache_clear()
+    s = resolve(sub / "n.md", "x\n", {}, find_project(sub / "n.md"))
+    assert s.cache == tmp_path / "c" / "cache.json"
+
+
+def test_accept_file_resolves_against_the_folder_of_its_file(tmp_path):
+    proj(tmp_path, "")
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "terms.txt").write_text("Kubernetes\n")
+    (sub / "prosefix.toml").write_text('accept_file = "terms.txt"\n')
+    s = resolve(sub / "n.md", "x\n", {}, find_project(sub / "n.md"))
+    assert s.accept == ("Kubernetes",)
+
+
+def test_a_folder_accept_file_may_not_leave_the_project(tmp_path):
+    root = tmp_path / "vault"
+    sub = root / "docs"
+    sub.mkdir(parents=True)
+    (tmp_path / "terms.txt").write_text("a\n")
+    (root / "prosefix.toml").write_text("")
+    (sub / "prosefix.toml").write_text('accept_file = "../../terms.txt"\n')
+    find_project.cache_clear()
+    with pytest.raises(SettingsError, match=r"docs/prosefix.toml: accept_file must be a path inside"):
+        resolve(sub / "n.md", "x\n", {}, find_project(sub / "n.md"))
+
+
+@pytest.mark.parametrize("key, good", [("voice", "plain, own"), ("serial_comma", "always, never"),
+                                       ("quote_punctuation", "inside, logical"),
+                                       ("numbers", "words, numerals")])
+@pytest.mark.parametrize("where", ["front matter", "file"])
+def test_an_unknown_voice_or_convention_is_an_error(tmp_path, where, key, good):
+    message = rf"{key} has unknown value 'nope' \(known: {good}\)"
+    if where == "file":
+        (tmp_path / "prosefix.toml").write_text(f'{key} = "nope"\n')
+        find_project.cache_clear()
+        with pytest.raises(SettingsError, match=message):
+            find_project(tmp_path / "n.md")
+    else:
+        with pytest.raises(SettingsError, match=message):
+            resolve(tmp_path / "n.md", f"---\nprosefix: {{{key}: nope}}\n---\nx\n", {}, proj(tmp_path, ""))

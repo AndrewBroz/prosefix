@@ -1,4 +1,7 @@
-"""Settings for one file: built-in defaults < project file < front matter < flags."""
+"""Settings for one file: built-in defaults < settings files < front matter < flags.
+
+Every settings file from the note's folder up to the topmost one applies. The nearer
+file wins key by key."""
 
 from __future__ import annotations
 
@@ -6,7 +9,7 @@ import functools
 import os
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -19,9 +22,14 @@ TIERS = STYLE_TIERS + PROOF_TIERS
 SETTINGS_FILES = ("prosefix.toml", ".prosefix.toml")
 FRONT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---\r?\n", re.S)
 
+VOICES = ("plain", "own")
+# The named conventions: each overrides the style guide's rule for one matter of taste.
+CONVENTIONS = {"serial_comma": ("always", "never"), "quote_punctuation": ("inside", "logical"),
+               "numbers": ("words", "numerals")}
+_CHOICES = {"target": ("us", "uk"), "voice": VOICES, **CONVENTIONS}
 _LISTS = {"only": PASSES, "skip": TIERS, "exclude": None, "accept": None}
-_PROJECT_KEYS = ("target", "style", "only", "skip", "exclude", "accept", "accept_file", "cache")
-_NOTE_KEYS = ("target", "style", "only", "skip")
+_NOTE_KEYS = ("target", "style", "only", "skip", "voice", *CONVENTIONS)
+_PROJECT_KEYS = (*_NOTE_KEYS, "exclude", "accept", "accept_file", "cache")
 
 
 class SettingsError(ValueError):
@@ -30,9 +38,14 @@ class SettingsError(ValueError):
 
 @dataclass(frozen=True)
 class Project:
+    """The settings files that apply in one folder, merged.
+
+    root is the topmost file's folder. source is the nearest file. origins maps each
+    key in values to the file that set it."""
     root: Path | None
     source: Path | None
     values: dict
+    origins: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -49,6 +62,9 @@ class Settings:
     note: str | None = None
     target_source: str = "default"
     style_source: str = "default"                 # flag | front matter | project | default
+    voice: str = "plain"
+    voice_source: str = "default"                 # as style_source
+    conventions: dict[str, str] = field(default_factory=dict)      # only those set
     detected: tuple[int, int] | None = None       # (uk, us) word counts, when detection ran
     # False when detection found words of both varieties but no clear majority: the US
     # default stands for everything else, but variety spellings are left as written.
@@ -67,8 +83,8 @@ def _validate(table, where: str, allowed: tuple[str, ...]) -> dict:
     for k, v in table.items():
         if k not in allowed:
             raise SettingsError(f"{where}: unknown key '{k}' (known: {', '.join(allowed)})")
-        if k == "target" and v not in ("us", "uk"):
-            raise SettingsError(f"{where}: target must be \"us\" or \"uk\", not {v!r}")
+        if k in _CHOICES and v not in _CHOICES[k]:
+            raise SettingsError(f"{where}: {k} has unknown value {v!r} (known: {', '.join(_CHOICES[k])})")
         if k in ("style", "accept_file", "cache") and not isinstance(v, str):
             raise SettingsError(f"{where}: {k} must be a string, not {v!r}")
         if k == "style" and v not in _guides():
@@ -96,19 +112,33 @@ def _load_toml(path: Path) -> dict:
         raise SettingsError(f"{path}: cannot read settings: {e}") from e
 
 
+def _settings_file(d: Path) -> tuple[Path, dict] | None:
+    """Folder d's one settings file and its values, or None."""
+    for name in SETTINGS_FILES:
+        f = d / name
+        if f.is_file():
+            return f, _validate(_load_toml(f), str(f), _PROJECT_KEYS)
+    py = d / "pyproject.toml"
+    if py.is_file():
+        table = _load_toml(py).get("tool", {}).get("prosefix")
+        if table is not None:
+            return py, _validate(table, f"{py} [tool.prosefix]", _PROJECT_KEYS)
+    return None
+
+
 @functools.lru_cache(maxsize=None)
 def _project_for_dir(d: Path) -> Project:
-    for p in [d, *d.parents]:
-        for name in SETTINGS_FILES:
-            f = p / name
-            if f.is_file():
-                return Project(p, f, _validate(_load_toml(f), str(f), _PROJECT_KEYS))
-        py = p / "pyproject.toml"
-        if py.is_file():
-            table = _load_toml(py).get("tool", {}).get("prosefix")
-            if table is not None:
-                return Project(p, py, _validate(table, f"{py} [tool.prosefix]", _PROJECT_KEYS))
-    return Project(None, None, {})
+    files = [f for p in [d, *d.parents] if (f := _settings_file(p))]      # nearest first
+    if not files:
+        return Project(None, None, {})
+    for f, values in files[:-1]:
+        if "cache" in values:
+            raise SettingsError(f"{f}: only the topmost settings file, {files[-1][0]}, may set cache")
+    values, origins = {}, {}
+    for f, table in reversed(files):
+        values.update(table)
+        origins.update(dict.fromkeys(table, f))
+    return Project(files[-1][0].parent, files[0][0], values, origins)
 
 
 def find_project(path: Path) -> Project:
@@ -135,12 +165,13 @@ def front_matter(text: str) -> tuple[dict | None, str | None]:
 
 
 def _inside(project: Project, key: str, value: str) -> Path:
-    """value resolved against the project root; it must stay inside it, symlinks included."""
-    root = project.root
-    bad = SettingsError(f"{project.source}: {key} must be a path inside {root}, not {value!r}")
+    """value resolved against the folder of the file that set key. It must stay inside
+    the project root, symlinks included."""
+    root, source = project.root, project.origins[key]
+    bad = SettingsError(f"{source}: {key} must be a path inside {root}, not {value!r}")
     if Path(value).is_absolute():
         raise bad
-    path = root / value
+    path = source.parent / value
     if not path.resolve().is_relative_to(root.resolve()):
         raise bad
     return path
@@ -178,6 +209,7 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
     v.update(project.values)
     source = "project" if "target" in v else None
     style_source = "project" if "style" in v else "default"
+    voice_source = "project" if "voice" in v else "default"
     fm, note = front_matter(text)
     off = False
     if fm is not None:
@@ -191,6 +223,8 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
                 source = "front matter"
             if "style" in p:
                 style_source = "front matter"
+            if "voice" in p:
+                voice_source = "front matter"
         elif p is not None:
             raise SettingsError(f"{where} must be off or a mapping, not {p!r}")
         if not (isinstance(p, dict) and "target" in p):
@@ -204,6 +238,8 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
         source = "flag"
     if flags.get("style") is not None:
         style_source = "flag"
+    if flags.get("voice") is not None:
+        voice_source = "flag"
     accept = list(v.get("accept", []))
     if project.root and "accept_file" in v:
         accept += _read_accept_file(project, v["accept_file"])
@@ -220,5 +256,7 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
                     exclude=tuple(v.get("exclude", ())), accept=tuple(accept),
                     cache=cache_path(project),
                     project=project.source, off=off, note=note,
-                    target_source=source, style_source=style_source, detected=detected,
-                    variety_conversion=convert)
+                    target_source=source, style_source=style_source,
+                    voice=v.get("voice", "plain"), voice_source=voice_source,
+                    conventions={k: v[k] for k in CONVENTIONS if k in v},
+                    detected=detected, variety_conversion=convert)

@@ -18,9 +18,12 @@ def utf16_offsets(text: str) -> list[int]:
 
 def settings(s) -> dict:
     """A file's settings: `style` as set, or null, and `guide`, the style guide in use;
-    each with where it came from."""
+    each with where it came from. `conventions` holds the named conventions that are set."""
     out = {"target": s.target, "style": s.style, "only": list(s.only), "skip": sorted(s.skip),
-           "target_source": s.target_source, "guide": s.guide, "style_source": s.style_source}
+           "target_source": s.target_source, "guide": s.guide, "style_source": s.style_source,
+           "voice": s.voice, "voice_source": s.voice_source}
+    if s.conventions:
+        out["conventions"] = dict(s.conventions)
     if s.detected is not None:
         out["detected"] = {"uk": s.detected[0], "us": s.detected[1]}
     if not s.variety_conversion:
