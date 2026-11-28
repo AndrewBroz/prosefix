@@ -20,6 +20,8 @@ PROOF_TIERS = ("hygiene", "mechanical", "basics", "typos", "adjudicated", "capit
                "compounds", "commas")
 TIERS = STYLE_TIERS + PROOF_TIERS
 SETTINGS_FILES = ("prosefix.toml", ".prosefix.toml")
+# A folder holding one of these is a vault or a repository. Settings above it don't apply.
+BOUNDARIES = (".obsidian", ".git", ".hg")
 FRONT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---\r?\n", re.S)
 
 VOICES = ("plain", "own")
@@ -128,7 +130,12 @@ def _settings_file(d: Path) -> tuple[Path, dict] | None:
 
 @functools.lru_cache(maxsize=None)
 def _project_for_dir(d: Path) -> Project:
-    files = [f for p in [d, *d.parents] if (f := _settings_file(p))]      # nearest first
+    folders = []
+    for p in [d, *d.parents]:
+        folders.append(p)
+        if any((p / b).is_dir() for b in BOUNDARIES):
+            break
+    files = [f for p in folders if (f := _settings_file(p))]      # nearest first
     if not files:
         return Project(None, None, {})
     for f, values in files[:-1]:
@@ -142,6 +149,12 @@ def _project_for_dir(d: Path) -> Project:
 
 
 def find_project(path: Path) -> Project:
+    """The settings that apply to path.
+
+    The walk goes up from path's folder. It stops at the first folder, that folder
+    included, that holds a .obsidian, .git or .hg directory: a vault or repository
+    is a boundary. Without one, it goes to the filesystem root. Every settings file
+    found on the way applies, and the nearer file wins key by key."""
     d = path if path.is_dir() else path.parent
     return _project_for_dir(d.resolve())
 

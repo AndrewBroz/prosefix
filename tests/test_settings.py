@@ -305,3 +305,17 @@ def test_an_unknown_voice_or_convention_is_an_error(tmp_path, where, key, good):
     else:
         with pytest.raises(SettingsError, match=message):
             resolve(tmp_path / "n.md", f"---\nprosefix: {{{key}: nope}}\n---\nx\n", {}, proj(tmp_path, ""))
+
+
+@pytest.mark.parametrize("marker", [".obsidian", ".git", ".hg"])
+def test_a_vault_or_repository_stops_the_walk(tmp_path, marker):
+    (tmp_path / "prosefix.toml").write_text('target = "uk"\ncache = "c.json"\n')     # a stray parent file
+    vault = tmp_path / "vault"
+    (vault / marker).mkdir(parents=True)
+    (vault / "prosefix.toml").write_text('voice = "own"\n')
+    (vault / "notes").mkdir()
+    find_project.cache_clear()
+    p = find_project(vault / "notes" / "n.md")
+    assert (p.root, p.source, p.values) == (vault, vault / "prosefix.toml", {"voice": "own"})
+    s = resolve(vault / "notes" / "n.md", "Plain words only.\n", {}, p)
+    assert (s.target_source, s.voice, s.cache) == ("default", "own", vault / ".prosefix" / "cache.json")
