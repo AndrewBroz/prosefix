@@ -47,10 +47,17 @@ class Settings:
     off: bool = False
     note: str | None = None
     target_source: str = "default"
+    style_source: str = "default"                 # flag | front matter | project | default
     detected: tuple[int, int] | None = None       # (uk, us) word counts, when detection ran
     # False when detection found words of both varieties but no clear majority: the US
     # default stands for everything else, but variety spellings are left as written.
     variety_conversion: bool = True
+
+    @property
+    def guide(self) -> str:
+        """The style guide the passes use: `style`, or the target's default."""
+        from stylefix.styleguides import DEFAULT_FOR
+        return self.style or DEFAULT_FOR[self.target]
 
 
 def _validate(table, where: str, allowed: tuple[str, ...]) -> dict:
@@ -169,6 +176,7 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
     v: dict = {}
     v.update(project.values)
     source = "project" if "target" in v else None
+    style_source = "project" if "style" in v else "default"
     fm, note = front_matter(text)
     off = False
     if fm is not None:
@@ -180,6 +188,8 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
             v.update(_validate(p, where, _NOTE_KEYS))
             if "target" in p:
                 source = "front matter"
+            if "style" in p:
+                style_source = "front matter"
         elif p is not None:
             raise SettingsError(f"{where} must be off or a mapping, not {p!r}")
         if not (isinstance(p, dict) and "target" in p):
@@ -191,6 +201,8 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
     v.update({k: val for k, val in flags.items() if val is not None})
     if flags.get("target") is not None:
         source = "flag"
+    if flags.get("style") is not None:
+        style_source = "flag"
     accept = list(v.get("accept", []))
     if project.root and "accept_file" in v:
         accept += _read_accept_file(project, v["accept_file"])
@@ -207,4 +219,5 @@ def resolve(path: Path | None, text: str, flags: dict, project: Project) -> Sett
                     exclude=tuple(v.get("exclude", ())), accept=tuple(accept),
                     cache=cache_path(project),
                     project=project.source, off=off, note=note,
-                    target_source=source, detected=detected, variety_conversion=convert)
+                    target_source=source, style_source=style_source, detected=detected,
+                    variety_conversion=convert)

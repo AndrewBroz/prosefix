@@ -66,6 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--json-lines", action="store_true",
                    help="print one JSON object per file as each finishes, then a summary line; "
                         "write nothing")
+    p.add_argument("--settings", action="store_true",
+                   help="print each file's target and style guide, and where each came from; "
+                        "runs no passes and writes nothing (with --json: one JSON document)")
     p.add_argument("--decide", action="store_true",
                    help="record answers to questions, read as JSON on stdin; prints JSON")
     p.add_argument("--strict", action="store_true", help="with --check, review items also fail")
@@ -412,6 +415,33 @@ def _variety_note(s) -> str:
     return ""
 
 
+def _print_settings(resolved: list, as_json: bool) -> int:
+    """--settings: each file's settings, as resolve_job left them. Exit 2 if any file
+    failed, except with --json, where each file's entry says so."""
+    entries = []
+    for label, r in resolved:
+        if isinstance(r, engine.FileResult):
+            entries.append({"path": label, "status": r.status, "reason": r.reason,
+                            "settings": jsonout.settings(r.settings)})
+        else:
+            s = r[1]
+            entries.append({"path": label, "status": "skipped" if s.off else "ok",
+                            "reason": "prosefix: off" if s.off else None, "settings": jsonout.settings(s)})
+    if as_json:
+        return _print_json({"schema": 1, "prosefix": __version__, "files": entries})
+    failed = False
+    for e in entries:
+        if e["status"] == "error":
+            _err(f"{e['path']}: {e['reason']}")
+            failed = True
+            continue
+        s = e["settings"]
+        where = "default for " + s["target"] if s["style_source"] == "default" else s["style_source"]
+        print(f"{e['path']}: {s['target']} ({s['target_source']}), {s['guide']} ({where})"
+              + (" \u00b7 prosefix: off" if e["status"] == "skipped" else ""))
+    return 2 if failed else 0
+
+
 def _user_cache_dir() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "prosefix"
 
@@ -466,6 +496,8 @@ def _main(argv=None) -> int:
         parser.error("-o takes exactly one input file")
     if args.strict and not args.check:
         parser.error("--strict needs --check")
+    if args.settings and (args.diff or args.check or args.json_lines or args.output):
+        parser.error("--settings prints settings only: use it alone or with --json")
     skip_list = [s for s in (args.skip or "").split(",") if s]
     unknown = [s for s in skip_list if s not in TIERS]
     if unknown:
@@ -474,7 +506,7 @@ def _main(argv=None) -> int:
              "only": (args.only,) if args.only else None, "skip": skip_list or None}
 
     failed = False
-    if args.llm in ("none", "cached"):
+    if args.llm in ("none", "cached") or args.settings:     # --settings asks no model
         ep = None
     else:
         try:
@@ -520,13 +552,14 @@ def _main(argv=None) -> int:
                     jobs.append(Job(str(f), f, f))
         elif p.is_file():
             jobs.append(Job(raw, p, p))
-        elif args.json_lines:               # reported in the file's own line
+        elif args.json_lines or args.settings:      # reported in the file's own entry
             jobs.append(Job(raw, p, p, error="no such file"))
         else:
             _err(f"no such file: {raw}")
             failed = True
 
-    def run(job: Job) -> engine.FileResult:
+    def resolve_job(job: Job) -> engine.FileResult | tuple[str, Settings]:
+        """The job's text and settings, or the result that ends it: an error or a skip."""
         text, settings = job.text, Settings()
         if job.error:
             return engine.FileResult(job.label, "error", job.error, settings, "", "")
@@ -548,6 +581,16 @@ def _main(argv=None) -> int:
             settings = resolve(job.lookup, text, flags, project)
         except SettingsError as e:
             return engine.FileResult(job.label, "error", str(e), settings, text or "", text or "")
+        return text, settings
+
+    if args.settings:
+        return _print_settings([(j.label, resolve_job(j)) for j in jobs], args.json)
+
+    def run(job: Job) -> engine.FileResult:
+        resolved = resolve_job(job)
+        if isinstance(resolved, engine.FileResult):
+            return resolved
+        text, settings = resolved
         try:
             # plain stdin has no path of its own, so its answers are never carried over
             path = job.lookup.resolve() if job.path is not None or args.stdin_filename else None

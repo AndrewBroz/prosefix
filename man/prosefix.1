@@ -606,7 +606,11 @@ holds
 .B skip
 and
 .B target_source
-(flag, front matter, lang, project, detected or default), plus
+(flag, front matter, lang, project, detected or default),
+.B guide
+(the style guide in use: style when set, else the target's default) and
+.B style_source
+(flag, front matter, project or default), plus
 \fBdetected\fR ({"uk": \fIn\fR, "us": \fIm\fR})
 when the note's spelling was counted, and
 .B variety_conversion
@@ -876,6 +880,31 @@ to it and is dropped without notice. An answer without
 and
 .B options
 is not carried over.
+.SH SETTINGS
+.B \-\-settings
+prints each file's target and style guide, and where each came from,
+without running any pass, for example
+.PP
+.RS
+.nf
+essay.md: uk (detected), oxford (default for uk)
+.fi
+.RE
+.PP
+It takes the same paths, excludes and flags as a run, looks for no model and
+starts no LanguageTool. A file that cannot be read is reported on standard
+error, and the exit status is 2. With
+.BR \-\-json ,
+it prints one document,
+\fB{"schema": 1, "prosefix": ..., "files": [...]}\fR,
+whose files have
+.BR path ,
+.B status
+(ok, skipped for prosefix: off, or error),
+.B reason
+and
+.BR settings ,
+the object a run reports; it then exits 0.
 .SH SETUP AS JSON
 These print one JSON object to standard output and exit without processing
 input.

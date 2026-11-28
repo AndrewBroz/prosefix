@@ -195,3 +195,19 @@ def test_no_evidence_or_a_set_variety_converts(tmp_path):
     assert resolve(tmp_path / "n.md", UK, {}, proj(tmp_path, "")).variety_conversion
     s = resolve(tmp_path / "n.md", "The colour and the flavor.\n", {"target": "us"}, proj(tmp_path, ""))
     assert s.variety_conversion
+
+
+def test_guide_and_where_the_style_came_from(tmp_path):
+    us = "The color of the program.\n"
+    assert (resolve(tmp_path / "n.md", us, {}, proj(tmp_path, "")).guide,
+            resolve(tmp_path / "n.md", us, {}, proj(tmp_path, "")).style_source) == ("chicago", "default")
+    uk = resolve(tmp_path / "n.md", "The colour of the programme, the centre.\n", {}, proj(tmp_path, ""))
+    assert (uk.target, uk.target_source, uk.guide, uk.style_source) == ("uk", "detected", "oxford", "default")
+    p = proj(tmp_path, 'style = "guardian"\n')
+    assert (resolve(tmp_path / "n.md", us, {}, p).guide, resolve(tmp_path / "n.md", us, {}, p).style_source) == (
+        "guardian", "project")
+    fm = "---\nprosefix: {style: ap}\n---\n" + us
+    assert (resolve(tmp_path / "n.md", fm, {}, p).guide, resolve(tmp_path / "n.md", fm, {}, p).style_source) == (
+        "ap", "front matter")
+    flagged = resolve(tmp_path / "n.md", fm, {"style": "chicago"}, p)
+    assert (flagged.guide, flagged.style_source) == ("chicago", "flag")
