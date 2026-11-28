@@ -819,7 +819,11 @@ whether that word should be the other one, and answers such a question KEEP.
 and
 .B end
 give the place; without them, only a question on the word an answer put in,
-with the same options, is settled. Plain
+with the same options, is settled. A key also covers the sentences beside
+the question's, so an answer re-keys the questions next to it; when the
+model answered one of those earlier in the same run (same word, same
+sentence), prosefix stores that answer under the new key instead of asking
+again. Plain
 standard input without
 .B \-\-stdin\-filename
 has no path, so its answers are never carried over.

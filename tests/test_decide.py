@@ -332,3 +332,32 @@ def test_a_pending_answer_gets_one_chance(tmp_path, monkeypatch, capsys):
     f = run_json(p, capsys)
     assert f["output"] == p.read_text()
     assert second["key"] in [q["key"] for q in questions(f)]
+
+
+
+@needs_vale
+def test_models_answer_survives_an_answer_in_the_next_sentence(tmp_path, monkeypatch, capsys):
+    # An item's key hashes its sentence and the sentences beside it. Answering "meter"
+    # changes the key of "program" next to it; the model's answer for "program", used
+    # earlier in the same call, must still stand, not come back as a question.
+    from adjudicate.context import sentence_context
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("The meter is broken. The program starts now.\n")
+    f = run_json(p, capsys)
+    meter = next(q for q in questions(f) if word(f, q) == "meter")
+    program = next(q for q in questions(f) if word(f, q) == "program")
+    cache = tmp_path / ".prosefix" / "cache.json"
+    cache.parent.mkdir()
+    s, e = f["output"].index("program"), f["output"].index("program") + 7
+    cache.write_text(json.dumps({program["key"]: {
+        "word": "program", "choice": "program", "confidence": 1.0, "reason": "software",
+        "context": sentence_context(f["output"], s, e)}}))
+    f = run_json(p, capsys)
+    assert asked_on(f, "program") == []
+    assert decide(monkeypatch, capsys, {"decisions": [answer(p, f, meter, "metre")]})[0] == 0
+    f = run_json(p, capsys)
+    assert f["output"] == "The metre is broken. The program starts now.\n"
+    assert asked_on(f, "program") == []
+    p.write_text(f["output"])
+    assert asked_on(run_json(p, capsys), "program") == []          # stored under its new key
