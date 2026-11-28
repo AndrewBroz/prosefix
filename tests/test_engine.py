@@ -623,3 +623,31 @@ def test_rhythm_note_reports_only_what_changed(monkeypatch):
     superseded = {d for c in r.changes for d in c.depends_on}
     assert sorted((c.before, c.after) for c in r.changes if c.id not in superseded) == [("", ","), (",", "")]
     assert not any(c.before == c.after for c in r.changes)
+
+
+def test_proofix_questions_keep_their_place_after_a_stylefix_change(monkeypatch):
+    # A question's offsets are into proofix's input. When stylefix changed text before
+    # it, as in a run whose change the user keeps from being made, they are mapped back.
+    from types import SimpleNamespace as NS
+    from adjudicate import Change, ReviewItem
+    body = 'He said "hi" on monday.\n'
+    styled = body.replace('"hi"', "“hi”!")              # one longer
+    at = styled.index("monday")
+
+    def style_fix(text, *a):
+        if text != body:
+            return NS(text=text, changes=[], review=[], skipped=[])
+        return NS(text=styled, changes=[Change(8, 12, '"hi"', "“hi”!", "punctuation", pass_="stylefix")],
+                  review=[], skipped=[])
+
+    def proof_fix(text, *a, **k):
+        q = ReviewItem(1, "undecided", "?", "spelling", "proofix", at, at + 6, ("Monday",), key="k")
+        inside = ReviewItem(1, "undecided", "?", "x", "proofix", 9, 11, ("a",), key="k2")
+        return NS(text=text, changes=[], review=[q, inside], skipped=[])
+    monkeypatch.setattr(engine.style, "fix", style_fix)
+    monkeypatch.setattr(engine.proof, "fix", proof_fix)
+    run = engine._run_once(body, Settings(target="us"), None, engine.caches_for(Settings(target="us"), "off"),
+                           False, 1, None)
+    q, inside = run.review
+    assert body[q.start:q.end] == "monday"
+    assert inside.start is None                     # inside stylefix's change: no place in the body

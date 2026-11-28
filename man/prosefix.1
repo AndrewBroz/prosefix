@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.3.3" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.4.0" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -559,7 +559,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.3.3",
+{"schema": 1, "prosefix": "0.4.0",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",
@@ -789,12 +789,14 @@ are optional; copy them from the question.
 and
 .B end
 are its UTF-16 offsets in
-.BR output . Each answer is stored with the
+.BR output .
+Each answer is stored with the
 note's path in the cache that path uses: the project cache from its
 settings file, or the user cache. Every decision is checked before any is
 stored. On success prosefix prints
-\fB{"written": 3, "caches": [...]}\fR
-(the number of cache entries written, and each cache file) and exits 0.
+\fB{"written": 3, "forgotten": 0, "keys": [...], "caches": [...]}\fR
+(the number of cache entries written and removed, each decision's key in
+order, and each cache file) and exits 0.
 Malformed input prints
 \fB{"error": "..."}\fR
 and exits 2, and so does a cache that cannot be saved.
@@ -833,6 +835,25 @@ again. Plain
 standard input without
 .B \-\-stdin\-filename
 has no path, so its answers are never carried over.
+.PP
+A change you undid stays undone with
+\fB{"path": ..., "keep": {"check": ..., "before": ..., "after": ..., "start": ..., "end": ...}}\fR.
+Copy
+.BR check ,
+.B before
+and
+.B after
+from the change;
+.B start
+and
+.B end
+are the UTF-16 span of
+.B before
+in the note now. Every later run leaves the text at that place as it is,
+found by its offsets or, if the note changed elsewhere, by the text around
+it. The keep covers that place in that note only.
+\fB{"path": ..., "forget": key}\fR
+removes an answer or a keep by its key; the note itself is not changed.
 .PP
 Known limits: an answer to a proofix compound question applies to every
 occurrence of that form. An answer whose edit overlaps a stylefix edit loses

@@ -63,7 +63,8 @@ def test_decisions_go_to_the_cache_each_path_resolves_to(tmp_path, monkeypatch, 
         {"path": str(proj / "essay.md"), "key": "k2", "choice": "KEEP"},
         {"path": str(loose), "key": "k3", "choice": {"text": "licensed"}}]})
     project_cache = proj.resolve() / ".prosefix" / "cache.json"
-    assert (code, out) == (0, {"written": 3, "caches": [str(project_cache), str(user_cache())]})
+    assert (code, out) == (0, {"written": 3, "forgotten": 0, "keys": ["k1", "k2", "k3"],
+                               "caches": [str(project_cache), str(user_cache())]})
     data = json.loads(project_cache.read_text())
     assert data["k1"]["decided_by"] == "user" and data["k1"]["choice"] == "licence"
     assert data["k1"]["word"] == "license" and data["k1"]["options"] == ["licence", "license"]
@@ -361,3 +362,65 @@ def test_models_answer_survives_an_answer_in_the_next_sentence(tmp_path, monkeyp
     assert asked_on(f, "program") == []
     p.write_text(f["output"])
     assert asked_on(run_json(p, capsys), "program") == []          # stored under its new key
+
+
+def _quote_change(p, capsys):
+    f = run_json(p, capsys, "--target", "us")
+    [c] = [c for c in f["changes"] if c["before"] == '"hi"' or c["before"] == '"']
+    return f, c
+
+
+def keep_of(p, c) -> dict:
+    return {"path": str(p), "keep": {k: c[k] for k in ("check", "before", "after", "start", "end")}}
+
+
+def test_a_kept_change_stays_undone(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text('He said "hi" today.\n')
+    f, c = _quote_change(p, capsys)          # the plugin applied it, then the user undid it: the text is as before
+    code, out = decide(monkeypatch, capsys, {"decisions": [keep_of(p, c)]})
+    assert code == 0 and out["written"] == 1 and len(out["keys"]) == 1
+    f = run_json(p, capsys, "--target", "us")
+    assert f["status"] == "unchanged" and f["changes"] == [] and f["output"] == p.read_text()
+    # the place is found again after the note changes above it
+    p.write_text('A new first line.\n\nHe said "hi" today.\n')
+    f = run_json(p, capsys, "--target", "us")
+    assert '"hi"' in f["output"] and f["changes"] == []
+    # the same keep sent again has the same key; forgetting it lets the change happen again
+    assert decide(monkeypatch, capsys, {"decisions": [keep_of(p, {**c, "start": c["start"] + 19,
+                                                                  "end": c["end"] + 19})]})[1]["keys"] != out["keys"]
+    code, gone = decide(monkeypatch, capsys, {"decisions": [{"path": str(p), "forget": k}
+                                                            for k in json.loads((tmp_path / ".prosefix" / "cache.json").read_text())]})
+    assert code == 0 and gone["forgotten"] == 2
+    assert run_json(p, capsys, "--target", "us")["output"] == 'A new first line.\n\nHe said “hi” today.\n'
+
+
+def test_keep_key_is_stable_and_keys_follow_the_decisions(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text('He said "hi" today.\n')
+    _, c = _quote_change(p, capsys)
+    batch = {"decisions": [{"path": str(p), "key": "k1", "choice": "a"}, keep_of(p, c),
+                           {"path": str(p), "forget": "nope"}]}
+    code, out = decide(monkeypatch, capsys, batch)
+    assert code == 0 and out["keys"][0] == "k1" and out["keys"][2] == "nope"
+    assert (out["written"], out["forgotten"]) == (2, 0)
+    assert decide(monkeypatch, capsys, batch)[1]["keys"] == out["keys"]
+    data = json.loads((tmp_path / ".prosefix" / "cache.json").read_text())
+    assert data[out["keys"][1]]["keep"] == {k: c[k] for k in ("check", "before", "after")}
+    assert decide(monkeypatch, capsys, {"decisions": [{"path": str(p), "forget": "k1"}]})[1]["forgotten"] == 1
+    assert "k1" not in json.loads((tmp_path / ".prosefix" / "cache.json").read_text())
+
+
+@pytest.mark.parametrize("keep", [
+    {"check": "punctuation", "before": "nope", "after": "x", "start": 8, "end": 12},     # not the text there
+    {"check": "punctuation", "before": '"hi"', "after": "x", "start": 8},                  # no end
+    {"check": "punctuation", "before": '"hi"', "start": 8, "end": 12},                     # no after
+])
+def test_a_keep_that_does_not_fit_the_note_is_refused(tmp_path, monkeypatch, capsys, keep):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text('He said "hi" today.\n')
+    code, out = decide(monkeypatch, capsys, {"decisions": [{"path": str(p), "keep": keep}]})
+    assert code == 2 and "error" in out and not (tmp_path / ".prosefix" / "cache.json").exists()

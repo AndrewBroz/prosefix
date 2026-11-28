@@ -257,8 +257,9 @@ def _check_endpoint_json(args) -> int:
 
 
 def _decide() -> int:
-    """Stores the answers on stdin, each in the cache its note's path resolves to.
-    Every decision is checked before any is written."""
+    """Stores the decisions on stdin, each in the cache its note's path resolves to:
+    answers, keeps of changes the user undid, and forgets. Every decision is checked
+    before any is written. The reply names each decision's key, in order."""
     def error(msg: str) -> int:
         return _print_json({"error": msg}, 2)
 
@@ -268,49 +269,76 @@ def _decide() -> int:
         return error(f"stdin is not JSON: {e}")
     if not isinstance(doc, dict) or not isinstance(doc.get("decisions"), list):
         return error('stdin must be a JSON object with a "decisions" list')
-    plan = []
+    plan = []                     # (cache file, key, entry to store, or None to forget it)
     for n, d in enumerate(doc["decisions"]):
         where = f"decision {n}"
         if not isinstance(d, dict):
             return error(f"{where} is not an object")
-        for name in ("path", "key"):
-            if not isinstance(d.get(name), str) or not d[name]:
-                return error(f"{where}: {name} must be a non-empty string")
-        choice = d.get("choice")
-        if isinstance(choice, dict) and list(choice) == ["text"]:
-            choice = choice["text"]                    # free text is stored like an option
-        if not isinstance(choice, str) or not choice:
-            return error(f'{where}: choice must be a non-empty string or {{"text": non-empty string}}')
-        if not isinstance(d.get("word", ""), str):
-            return error(f"{where}: word must be a string")
-        options = d.get("options", [])
-        if not (isinstance(options, list) and all(isinstance(o, str) for o in options)):
-            return error(f"{where}: options must be a list of strings")
-        span = [d.get("start"), d.get("end")]
-        if span != [None, None] and not (all(type(x) is int for x in span) and 0 <= span[0] <= span[1]):
-            return error(f"{where}: start and end must be given together, as offsets with start <= end")
+        if not isinstance(d.get("path"), str) or not d["path"]:
+            return error(f"{where}: path must be a non-empty string")
         try:
-            cache = cache_path(find_project(Path(d["path"])))
+            cache = cache_path(find_project(Path(d["path"]))).absolute()
         except SettingsError as e:
             return error(str(e))
-        extra = {"path": str(Path(d["path"]).resolve()), "pending": True}
-        if "options" in d:
-            extra["options"] = options
-        if span != [None, None]:
-            extra["start"], extra["end"] = span
-        plan.append((cache.absolute(), d["key"], choice, d.get("word", ""), extra))
+        note = Path(d["path"]).resolve()
+        if "forget" in d:
+            if not isinstance(d["forget"], str) or not d["forget"]:
+                return error(f"{where}: forget must be a non-empty key")
+            plan.append((cache, d["forget"], None))
+        elif "keep" in d:
+            try:
+                key, entry = engine.keep_entry(note, d["keep"])
+            except ValueError as e:
+                return error(f"{where}: {e}")
+            plan.append((cache, key, entry))
+        else:
+            answer = _answer(d, note)
+            if isinstance(answer, str):
+                return error(f"{where}: {answer}")
+            plan.append((cache, d["key"], answer))
     caches: dict[Path, Cache] = {}
-    for path, key, choice, word, extra in plan:
+    forgotten = 0
+    for path, key, entry in plan:
         cache = caches.setdefault(path, Cache(path))
-        cache.put_user(key, choice, word)
-        cache.data[key].update(extra)
+        if entry is None:
+            forgotten += cache.data.pop(key, None) is not None
+        else:
+            cache.data[key] = entry
     for cache in caches.values():
         try:
             cache.save()
         except OSError as e:
             return error(f"cannot save decisions to {cache.path}: {e.strerror or e}")
-    written = {(path, key) for path, key, *_ in plan}      # a key given twice is one entry
-    return _print_json({"written": len(written), "caches": [str(p) for p in caches]})
+    written = {(path, key) for path, key, entry in plan if entry is not None}   # a key given twice is one entry
+    return _print_json({"written": len(written), "forgotten": forgotten,
+                        "keys": [key for _, key, _ in plan], "caches": [str(p) for p in caches]})
+
+
+def _answer(d: dict, note: Path) -> dict | str:
+    """The cache entry for an answer to a question, or what is wrong with it."""
+    if not isinstance(d.get("key"), str) or not d["key"]:
+        return "key must be a non-empty string"
+    choice = d.get("choice")
+    if isinstance(choice, dict) and list(choice) == ["text"]:
+        choice = choice["text"]                    # free text is stored like an option
+    if not isinstance(choice, str) or not choice:
+        return 'choice must be a non-empty string or {"text": non-empty string}'
+    if not isinstance(d.get("word", ""), str):
+        return "word must be a string"
+    options = d.get("options", [])
+    if not (isinstance(options, list) and all(isinstance(o, str) for o in options)):
+        return "options must be a list of strings"
+    span = [d.get("start"), d.get("end")]
+    if span != [None, None] and not (all(type(x) is int for x in span) and 0 <= span[0] <= span[1]):
+        return "start and end must be given together, as offsets with start <= end"
+    entry = Cache(None)
+    entry.put_user("k", choice, d.get("word", ""))
+    out = {**entry.data["k"], "path": str(note), "pending": True}
+    if "options" in d:
+        out["options"] = options
+    if span != [None, None]:
+        out["start"], out["end"] = span
+    return out
 
 
 _CONTEXT = 12

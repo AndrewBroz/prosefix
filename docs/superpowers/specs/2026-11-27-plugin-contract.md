@@ -23,6 +23,8 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.3.3** (2026-11-28) stops reporting changes that edit nothing, marked "0.3.3" below. Before, a comma put in by one run and taken out by the next was listed as an insertion and an empty change superseding it.
 
+**0.4.0** (2026-11-28) lets `--decide` keep a change the user undid and forget earlier decisions, marked "0.4.0" below. It supports [revision sessions](../../../../obsidian-prosefix/docs/superpowers/specs/2026-11-28-revision-sessions.md): a change the user undid stays undone, and undoing a run forgets the decisions made in it.
+
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
 `adjudicate.changes.ReviewItem` gains optional fields. Their defaults keep every existing caller working.
@@ -120,7 +122,17 @@ It reads stdin:
 
 An answer settles any other question on the same place in the note (0.3.1). After answering "license" over "licence", the user isn't asked whether "license" should be "licence". prosefix finds that place from `start` and `end`. Without them, it only settles a question on the word an answer put in, with the same options. prosefix stores them with the answer and the note's path. An answer in one batch can change the sentence of another question in the same note, and so that question's key. In the cached re-run right after `--decide`, prosefix carries an unused answer over to the one open question in the same note with the same `word` and `options`, and runs again, at most three times. An answer gets that one chance: if it still can't be placed, its question is asked again.
 
-It writes each decision into the cache that `path` resolves to: the project cache from the settings file, or the user cache. On success it prints `{"written":3,"caches":["/v/.prosefix/cache.json"]}` and exits 0. Malformed input prints `{"error":"…"}` and exits 2.
+**Keeps** (0.4.0). A decision can keep a change's text instead of answering a question:
+
+```json
+{"path":"/v/Drafts/essay.md","keep":{"check":"Spelling.Variant","before":"color","after":"colour","start":10,"end":15}}
+```
+
+`check`, `before` and `after` are copied from the change. `start` and `end` are the UTF-16 span of `before` in the note's text now, after the plugin undid the change. prosefix reads the note to check that `before` is there; if it isn't, the batch is refused, as malformed input is. It stores the keep with the note's path and the text around the place. From then on, every run on the note finds that place. It is found by its offsets, or by the text around it if the note has changed elsewhere. A change with the same `check`, `before` and `after` at exactly that place isn't made, and no change is reported there. The keep covers that place in that note only. If the text at the place changes, the keep no longer applies.
+
+**Forgetting** (0.4.0). `{"path":"/v/Drafts/essay.md","forget":"<key>"}` removes the decision stored under `key`, an answer or a keep, from the cache `path` resolves to. Forgetting a key that isn't there does nothing. Forgetting doesn't change the note: the plugin restores the text itself.
+
+It writes each decision into the cache that `path` resolves to: the project cache from the settings file, or the user cache. On success it prints `{"written":3,"forgotten":0,"keys":["3b9e…","…","…"],"caches":["/v/.prosefix/cache.json"]}` and exits 0. `keys` (0.4.0) has one key per decision, in the order given: the question's key for an answer, the keep's own key for a keep, and the forgotten key for a forget. A keep's key is the same whenever the same keep is sent again. `written` counts answers and keeps; `forgotten` counts the entries removed. Malformed input prints `{"error":"…"}` and exits 2.
 
 After `--decide`, the plugin runs `prosefix --json-lines --llm cached PATH`. That run applies the answers and reports the remaining questions.
 
