@@ -435,7 +435,7 @@ def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches
                 count[prefix] += 1
                 c.id = f"{prefix}{count[prefix]}"
         stages += r.stages
-    changes = net_changes(compose_stages(body, stages))
+    changes = drop_no_ops(compose_stages(body, stages))
     shift = len(head)
     for c in changes:
         c.start += shift
@@ -475,15 +475,13 @@ def _one_question_each(review: list[ReviewItem]) -> list[ReviewItem]:
     return out
 
 
-def net_changes(changes: list[Change]) -> list[Change]:
-    """Exactly the edits from the input to the output: a change another one supersedes
-    is in it already, and one that changes nothing (a comma put in, then taken out) is
-    no edit. So each change stands alone, and depends_on is always empty."""
-    superseded = {d for c in changes for d in c.depends_on}
-    out = [c for c in changes if c.id not in superseded and c.before != c.after]
-    for c in out:
-        c.depends_on = ()
-    return out
+def drop_no_ops(changes: list[Change]) -> list[Change]:
+    """The changes less any that edit nothing (a comma put in, then taken out by a later
+    run) and the changes such a one supersedes. depends_on is closed, so those are all
+    named on it. What is left still applies as documented: the changes no other change
+    supersedes give the output."""
+    gone = {d for c in changes if c.before == c.after for d in (c.id, *c.depends_on)}
+    return [c for c in changes if c.id not in gone]
 
 
 def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> list[Change]:

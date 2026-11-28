@@ -20,13 +20,12 @@ def run(text, **kw):
 
 
 def assert_net(text, r):
-    """The report's changes are exactly the edits from the input to the output: each
-    changes something, none supersedes another, and applied together they give it."""
-    assert all(c.before != c.after and not c.depends_on for c in r.changes), r.changes
-    for c in sorted(r.changes, key=lambda c: (c.start, c.end), reverse=True):
-        assert text[c.start:c.end] == c.before, c
-        text = text[:c.start] + c.after + text[c.end:]
-    assert text == r.output
+    """The report's changes that no other change supersedes are real edits, and applied
+    to the input they give the output."""
+    superseded = {d for c in r.changes for d in c.depends_on}
+    applied = [c for c in r.changes if c.id not in superseded]
+    assert all(c.before != c.after for c in applied), applied
+    assert apply_changes(text, r.changes) == r.output
     return r
 
 
@@ -100,9 +99,10 @@ def test_second_pass_composes_proofix_and_its_restyle():
     proofix = [Change(2, 9, "&mdash;", "\u2014", "hygiene", id="p1", pass_="proofix"),
                Change(16, 19, "teh", "the", "typos", decided_by="rule", id="p2", pass_="proofix")]
     restyle = [Change(1, 4, " \u2014 ", "\u2014", "punctuation", id="p3", pass_="stylefix")]
-    out = engine.net_changes(engine.compose_stages(middle, [(middle, proofix), (proofed, restyle)]))
-    assert apply_changes(middle, out) == final and not any(c.depends_on for c in out)
-    labels = {(c.before, c.after): (c.pass_, c.check) for c in out}
+    out = engine.drop_no_ops(engine.compose_stages(middle, [(middle, proofix), (proofed, restyle)]))
+    assert apply_changes(middle, out) == final
+    superseded = {d for c in out for d in c.depends_on}
+    labels = {(c.before, c.after): (c.pass_, c.check) for c in out if c.id not in superseded}
     # a merged change is labelled by the later stage, as adjudicate's compose does
     assert labels == {(" &mdash; ", "\u2014"): ("stylefix", "punctuation"),
                       ("teh", "the"): ("proofix", "typos")}
@@ -507,8 +507,14 @@ def test_output_is_settled(monkeypatch):
     assert [i.message for i in r.review] == ["seen 'One ii 3.\\n'"]
     assert r.review[0].line == 4                                 # after the front matter
     assert r.skipped == again.skipped and len(r.skipped) == 1
-    assert_net(text, r)          # "two" -> "2" -> "II" -> "ii" is reported once, as two -> ii
-    assert sorted((c.before, c.after) for c in r.changes) == [("three", "3"), ("two", "ii")]
+    assert_net(text, r)
+    assert len({c.id for c in r.changes}) == len(r.changes)
+    ids = {c.after: c.id for c in r.changes}
+    assert [c.id for c in r.changes] == ["s1", "p1", "s2", "p2"]
+    assert set(r.changes[3].depends_on) == {"s1", "s2"}          # closed through s2
+    drop = ids["2"]                    # the first-run change, and everything resting on it
+    keep = [c for c in r.changes if c.id != drop and drop not in c.depends_on]
+    assert apply_changes(text, keep) == "---\ntitle: t\n---\nOne two 3.\n"
 
 
 def test_settling_stops_when_runs_never_converge(monkeypatch):
@@ -614,4 +620,6 @@ def test_rhythm_note_reports_only_what_changed(monkeypatch):
     r = assert_net(a, engine.process("t.md", a, s, None, engine.caches_for(s, "off"), replay=False))
     assert r.output == out == ("When people speak or walk or dance or sing or play. "
                                "In the world of dynamical systems, a rhythm.\n")
-    assert sorted((c.before, c.after) for c in r.changes) == [("", ","), (",", "")]
+    superseded = {d for c in r.changes for d in c.depends_on}
+    assert sorted((c.before, c.after) for c in r.changes if c.id not in superseded) == [("", ","), (",", "")]
+    assert not any(c.before == c.after for c in r.changes)

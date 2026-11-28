@@ -633,17 +633,22 @@ or the
 .B \-\-stdin\-filename
 path.
 .PP
-The changes are exactly the edits from the input to
-.BR output :
-spliced into the input in descending
+.B depends_on
+means
+.I supersedes:
+a change that lists others already contains their full effect over its span.
+To apply a selection of changes, drop every change a selected change depends
+on, then splice the rest into the original in descending
 .RI ( start ,
 .IR end )
-order, they give it. A change that a later run undid is not listed, and
-changes to the same text are one change, labelled by the last pass that
-changed it.
-.B depends_on
-is always empty. Before 0.3.3 it named the changes a change superseded, and
-those were listed too.
+order. Valid selections are closed under
+.BR depends_on .
+No change has
+.B before
+equal to
+.BR after :
+a change that a later run undid (a comma put in, then taken out) is not
+listed.
 .PP
 .B output
 is
