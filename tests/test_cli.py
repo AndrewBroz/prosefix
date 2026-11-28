@@ -732,6 +732,7 @@ def test_json_one_question_per_span_stylefix_first(tmp_path, capsys):
     assert [q["pass"] for q in on_license] == ["stylefix"]
 
 
+@needs_vale
 def test_json_output_is_what_a_write_gives(tmp_path, capsys):
     # Without a model, a capitalised swap is a question when an answer can be stored,
     # and is applied under --llm none. --json and a write agree in both cases.
