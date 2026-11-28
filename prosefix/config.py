@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import TextIO
 
 from adjudicate import ConfigError, resolve_endpoint
-from adjudicate.llm import (DEFAULT_TIMEOUT, Endpoint, LLMError, config_home, list_model_entries,
-                            read_config)
+from adjudicate.llm import (DEFAULT_TIMEOUT, Endpoint, LLMError, config_home, configured_settings,
+                            list_model_entries)
 from adjudicate.setup import PING, Prompter, save_config
 
 from . import __version__, tools
@@ -38,17 +38,24 @@ def normalize_url(url: str) -> str:
 
 
 def saved_for(url: str) -> dict:
-    """The api_key or api_key_env, timeout and thinking_switch in prosefix's config file
-    when that file's url is `url`, else {}. This lets a change of model keep the rest of
-    the endpoint. api_key_env is the variable's name, not its value."""
+    """The api_key or api_key_env, timeout and thinking_switch of the configured endpoint
+    when its url is `url`, else {}. The configured endpoint is the one prosefix uses
+    without flags: from its config file, adjudicate's, or the *_LLM_* variables. This lets
+    a change of model keep the rest of the endpoint. A key is never read out of a
+    variable: api_key_env stays its name, and a key from PROSEFIX_LLM_KEY or
+    ADJUDICATE_LLM_KEY comes back as api_key_env naming that variable."""
     try:
-        saved = read_config(config_path())
+        saved = configured_settings("prosefix")
     except ConfigError:
         return {}
     if "url" not in saved or normalize_url(saved["url"][0]) != normalize_url(url):
         return {}
-    return {k: saved[k][0] for k in ("api_key", "api_key_env", "timeout", "thinking_switch")
-            if k in saved}
+    out = {k: saved[k][0] for k in ("api_key", "api_key_env", "timeout", "thinking_switch")
+           if k in saved}
+    if "api_key" in saved and saved["api_key"][1].endswith("_LLM_KEY"):     # env_layer's source: the name
+        out["api_key_env"] = saved["api_key"][1]
+        del out["api_key"]
+    return out
 
 
 def created(entry: dict) -> int | None:

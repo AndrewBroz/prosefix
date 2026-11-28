@@ -329,3 +329,29 @@ def test_same_url_keeps_a_saved_key_variable(capsys, monkeypatch, isolated_llm_c
     assert code == 0 and tomllib.loads(path.read_text())["llm"]["api_key_env"] == "PROSEFIX_TEST_KEY"
     code, _, _ = run(capsys, monkeypatch, SETUP, stdin="typed\n")
     assert tomllib.loads(path.read_text())["llm"] == {"url": URL, "model": "m1", "api_key": "typed"}
+
+
+def test_saved_key_comes_from_adjudicates_config_too(capsys, monkeypatch, isolated_llm_config):
+    # set up through adjudicate's shared config: prosefix's own file does not exist
+    server = Server(monkeypatch)
+    shared = isolated_llm_config / "adjudicate" / "config.toml"
+    shared.parent.mkdir(parents=True)
+    shared.write_text(f'[llm]\nurl = "{URL}"\nmodel = "m1"\napi_key = "shared-key"\n')
+    run(capsys, monkeypatch, ["--check-endpoint", "--json", "--url", URL, "--model", "m2"])
+    assert server.auth() == {"Bearer shared-key"}
+    code, _, _ = run(capsys, monkeypatch, ["--setup", "--json", "--url", URL, "--model", "m2"])
+    path = isolated_llm_config / "prosefix" / "config.toml"
+    assert code == 0 and tomllib.loads(path.read_text())["llm"] == {
+        "url": URL, "model": "m2", "api_key": "shared-key"}
+
+
+def test_a_key_from_a_variable_is_saved_as_its_name(capsys, monkeypatch, isolated_llm_config):
+    server = Server(monkeypatch)
+    monkeypatch.setenv("ADJUDICATE_LLM_URL", URL)
+    monkeypatch.setenv("ADJUDICATE_LLM_KEY", "env-key")
+    run(capsys, monkeypatch, ["--check-endpoint", "--json", "--url", URL, "--model", "m2"])
+    assert server.auth() == {"Bearer env-key"}
+    code, _, _ = run(capsys, monkeypatch, ["--setup", "--json", "--url", URL, "--model", "m2"])
+    path = isolated_llm_config / "prosefix" / "config.toml"
+    assert code == 0 and "env-key" not in path.read_text()
+    assert tomllib.loads(path.read_text())["llm"]["api_key_env"] == "ADJUDICATE_LLM_KEY"

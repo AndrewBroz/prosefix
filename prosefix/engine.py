@@ -19,6 +19,7 @@ from proofix.commas import CommaCache
 from stylefix import api as style
 from stylefix.cli import BUILTIN_ACCEPT
 
+from .jsonout import utf16_offsets
 from .settings import FRONT, PROOF_TIERS, STYLE_TIERS, Settings
 
 
@@ -64,6 +65,16 @@ class SharedCache(_Flushable, Cache):
         return Cache.get(self, k)
 
 
+class UserAnswers(SharedCache):
+    """The cache as --llm none sees it: the user's answers only. The model's
+    cached answers are never read, and never rewritten, since without a model
+    no new one arrives."""
+
+    def get(self, k: str) -> dict | None:
+        hit = SharedCache.get(self, k)
+        return hit if (hit or {}).get("decided_by") == "user" else None
+
+
 class SharedCommaCache(_Flushable, CommaCache):
     _base = CommaCache
 
@@ -94,13 +105,17 @@ _OPEN: dict[Path, Caches] = {}
 
 
 def caches_for(settings: Settings, mode: str) -> Caches:
-    """mode: use (read and write), replay (read; written only if new answers arrive), off (none)."""
+    """mode: use (read and write), replay (read; written only if new answers arrive),
+    user (the user's answers only, for --llm none), off (none)."""
     if mode == "off" or settings.cache is None:
         return Caches(Cache(None), CommaCache(None))
     with _LOCK:
         if settings.cache not in _OPEN:
-            _OPEN[settings.cache] = Caches(SharedCache(settings.cache),
-                                           SharedCommaCache(settings.cache.with_name("commas.json")))
+            # comma placements are the model's: --llm none reads none of them
+            commas = (CommaCache(None) if mode == "user"
+                      else SharedCommaCache(settings.cache.with_name("commas.json")))
+            answers = UserAnswers if mode == "user" else SharedCache
+            _OPEN[settings.cache] = Caches(answers(settings.cache), commas)
         return _OPEN[settings.cache]
 
 
@@ -266,9 +281,11 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
     entries = cache.data.copy()            # other workers add entries meanwhile
     pending = [(k, e) for k, e in entries.items()
                if e.get("pending") and e.get("path") == note and e.get("decided_by") == "user"]
-    if not pending:
+    if not (pending or used):
         # A moved answer is pending, so the last call moved none: the text is as
         # it was then and nothing is left to settle. A big cache costs one pass.
+        # An answer used in this call can still settle a question that a settled
+        # one hid: one question per place is shown.
         return False
     unanswered = [q for q in result.review if q.options and q.start is not None
                   and (entries.get(q.key) or {}).get("decided_by") != "user"]
@@ -285,8 +302,17 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
     settled = []
     for e in used:
         options = e.get("options") or []
-        # only an option that replaced the word: KEEP and free text are not options
-        if e["choice"] in options and e["choice"].lower() != e.get("word", "").lower():
+        place = _answered_place(e, result)
+        if place is not None:
+            # what the user has seen at that place and turned down or kept
+            seen = {*options, e.get("word", ""), e["choice"]}
+            s, t = place
+            settled += [(q, list(q.options)) for q in unanswered
+                        if q.start < t and s < q.end and result.output[q.start:q.end] == result.output[s:t]
+                        and set(q.options) <= seen]
+        # without a place: only an option that replaced the word (KEEP and free text are
+        # not options) settles a question on the word it put in
+        elif e["choice"] in options and e["choice"].lower() != e.get("word", "").lower():
             settled += [(q, options) for q in unanswered
                         if result.output[q.start:q.end].lower() == e["choice"].lower()
                         and set(q.options) == set(options) and q.key not in before]
@@ -304,6 +330,33 @@ def _carry_over(result: FileResult, path: Path, cache: SharedCache, used: list[d
         del e["pending"]
         moved = True
     return moved or bool(settled)
+
+
+def _answered_place(e: dict, result: FileResult) -> tuple[int, int] | None:
+    """Where an answer's question was, as code-point offsets into result.output, or None.
+
+    --decide stores the question's UTF-16 `start` and `end` in the note's text as it
+    was then, which is this call's input. The place is followed through the changes
+    to the output: a change that overlaps it, the answer's own included, becomes part
+    of it. None when the answer has no place, or the word there is no longer its word."""
+    if "start" not in e:
+        return None
+    m = utf16_offsets(result.original)
+    try:
+        s, t = m.index(e["start"]), m.index(e["end"])
+    except ValueError:              # past the end, or inside a surrogate pair
+        return None
+    if result.original[s:t] != e.get("word"):
+        return None
+    lo, hi = s, t                   # in the input
+    before = within = 0             # how much changes before the place, and in it, grow the text
+    for c in result.changes:
+        grow = len(c.after) - (c.end - c.start)
+        if c.start < s and c.end <= s:
+            before += grow
+        elif c.start < t or c.start == s:       # overlaps the place, or is inserted at it
+            lo, hi, within = min(lo, c.start), max(hi, c.end), within + grow
+    return lo + before, hi + before + within
 
 
 def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
@@ -410,11 +463,13 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
     if not settings.variety_conversion:
         # no clear variety: stylefix's variety tiers (spellings, and words whose spelling
         # depends on sense) are skipped for this file, and its review of spellings from
-        # the other variety is not shown: both varieties are as the writer left them
+        # the other variety is not shown: both varieties are as the writer left them.
+        # So are the outer quote marks and the order of dates (variety_conventions).
         style_skip |= VARIETY_TIERS
     style_opts = style.Options(target=settings.target, style=settings.style,
                                accept=style_accept, parallel=parallel, skip=style_skip,
-                               require_vale=False, replay_cache=replay)
+                               require_vale=False, replay_cache=replay,
+                               variety_conventions=settings.variety_conversion)
     middle, first = body, []
     if "style" in settings.only:
         r = style.fix(body, style_opts, endpoint, caches.cache)

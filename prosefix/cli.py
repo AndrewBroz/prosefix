@@ -286,6 +286,9 @@ def _decide() -> int:
         options = d.get("options", [])
         if not (isinstance(options, list) and all(isinstance(o, str) for o in options)):
             return error(f"{where}: options must be a list of strings")
+        span = [d.get("start"), d.get("end")]
+        if span != [None, None] and not (all(type(x) is int for x in span) and 0 <= span[0] <= span[1]):
+            return error(f"{where}: start and end must be given together, as offsets with start <= end")
         try:
             cache = cache_path(find_project(Path(d["path"])))
         except SettingsError as e:
@@ -293,6 +296,8 @@ def _decide() -> int:
         extra = {"path": str(Path(d["path"]).resolve()), "pending": True}
         if "options" in d:
             extra["options"] = options
+        if span != [None, None]:
+            extra["start"], extra["end"] = span
         plan.append((cache.absolute(), d["key"], choice, d.get("word", ""), extra))
     caches: dict[Path, Cache] = {}
     for path, key, choice, word, extra in plan:
@@ -450,10 +455,11 @@ def _main(argv=None) -> int:
         except ConfigError as e:
             _err(str(e))
             return 2
-    mode = "off" if (args.no_cache or args.llm == "none") else "replay" if args.llm == "cached" else "use"
+    mode = ("off" if args.no_cache else "user" if args.llm == "none"
+            else "replay" if args.llm == "cached" else "use")
     # Ask about ambiguous items, even without a model, whenever an answer can be stored.
-    # Every output mode then gives the same text, and the plain run and the --llm cached
-    # run ask the same questions. --llm none and --no-cache apply the rules' defaults.
+    # Every output mode then gives the same text, and the plain run, --llm cached and
+    # --llm none ask the same questions. --no-cache applies the rules' defaults.
     replay = mode != "off"
 
     if args.require:
@@ -613,7 +619,8 @@ def _main(argv=None) -> int:
 
     n_changes = sum(len(r.changes) for r in changed)
     if args.json_lines:
-        print(jsonout.line(jsonout.summary(ep, skipped_list), "summary"), flush=True)
+        print(jsonout.line(jsonout.summary(ep, skipped_list, jsonout.model_error(results)), "summary"),
+              flush=True)
         return 2 if report_failed else 0      # a file's failure is in its line
     if args.json:
         json.dump(jsonout.document(results, ep, skipped_list), sys.stdout, ensure_ascii=False, indent=1)

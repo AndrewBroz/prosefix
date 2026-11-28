@@ -665,8 +665,46 @@ def test_json_question_without_explain_leaves_it_out():
     from adjudicate import ReviewItem
     item = ReviewItem(1, "question", "Which?", check="c", pass_="stylefix", start=0, end=1,
                       options=("a", "b"), key="k", explain="")
-    q = jsonout._review_item(item, jsonout.utf16_offsets("a"))
+    q = jsonout._review_item(item, "a", jsonout.utf16_offsets("a"))
     assert "explain" not in q and list(q)[-2:] == ["reason", "key"]
+
+
+def _question(word="monday", options=("Monday", "Mondays", "money", "today"), reason="no model configured",
+              start=3):
+    from adjudicate import ReviewItem
+    return ReviewItem(1, "undecided", f"'{word}': {reason}", check="spelling", pass_="proofix",
+                      start=start, end=None if start is None else start + len(word), options=options,
+                      reason=reason, key="k")
+
+
+@pytest.mark.parametrize("options, message", [
+    (("Monday", "Mondays", "money", "today"), "Keep 'monday', or change it to 'Monday', 'Mondays', 'money' or 'today'?"),
+    (("Monday",), "Keep 'monday', or change it to 'Monday'?"),
+    (("monday", "Monday"), "Keep 'monday', or change it to 'Monday'?"),     # the word itself isn't repeated
+])
+def test_json_question_message_is_a_question(options, message):
+    q = jsonout._review_item(_question(options=options), "on monday.", jsonout.utf16_offsets("on monday."))
+    assert q["message"] == message
+
+
+def test_json_question_without_a_place_still_asks():
+    q = jsonout._review_item(_question(start=None), "on monday.", [])
+    assert q["message"] == "Keep it, or change it to 'Monday', 'Mondays', 'money' or 'today'?"
+
+
+def test_json_model_error_is_in_the_summary_once():
+    from types import SimpleNamespace
+    detail = 'custom returned HTTP 500: {"error": "Cannot connect to host dgx-vllm:8000"}'
+    review = [_question(reason=f"model error: {detail}"), _question(word="licence", options=("license",),
+                                                                    reason=f"model error: {detail}")]
+    results = [SimpleNamespace(status="unchanged", review=review)]
+    assert jsonout.model_error(results) == detail
+    assert {jsonout._review_item(i, "on monday.", jsonout.utf16_offsets("on monday."))["reason"] for i in review} == {"model error"}
+    ep = SimpleNamespace(url="http://h/v1", model="m", sources={"url": "config"})
+    assert jsonout.summary(ep, [], detail)["endpoint"] == {"url": "http://h/v1", "model": "m",
+                                                          "source": "config", "error": detail}
+    assert jsonout.summary(ep, [])["endpoint"]["error"] is None
+    assert jsonout.summary(None, [], detail)["endpoint"] is None
 
 
 @needs_vale
@@ -734,16 +772,17 @@ def test_json_one_question_per_span_stylefix_first(tmp_path, capsys):
 
 @needs_vale
 def test_json_output_is_what_a_write_gives(tmp_path, capsys):
-    # Without a model, a capitalised swap is a question when an answer can be stored,
-    # and is applied under --llm none. --json and a write agree in both cases.
+    # Without a model, a capitalised swap is a question when an answer can be stored
+    # (--llm none included), and is applied under --no-cache. --json and a write agree.
     p = tmp_path / "n.md"
     outputs = {}
-    for llm in ("auto", "none"):
+    for flags in (["--llm", "auto"], ["--llm", "none"], ["--llm", "none", "--no-cache"]):
         p.write_text("We like the Color of it.\n")
-        main([str(p), "--json", "--target", "uk", "--llm", llm])
+        main([str(p), "--json", "--target", "uk", *flags])
         [f] = json.loads(capsys.readouterr().out)["files"]
-        main([str(p), "--target", "uk", "--llm", llm, "-q"])
+        main([str(p), "--target", "uk", *flags, "-q"])
         assert p.read_text() == f["output"]
-        outputs[llm] = (f["output"], [q["check"] for q in _questions(f)])
-    assert outputs == {"auto": ("We like the Color of it.\n", ["capitalized"]),
-                       "none": ("We like the Colour of it.\n", [])}
+        outputs[" ".join(flags)] = (f["output"], [q["check"] for q in _questions(f)])
+    assert outputs == {"--llm auto": ("We like the Color of it.\n", ["capitalized"]),
+                       "--llm none": ("We like the Color of it.\n", ["capitalized"]),
+                       "--llm none --no-cache": ("We like the Colour of it.\n", [])}
