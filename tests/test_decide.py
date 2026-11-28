@@ -63,7 +63,8 @@ def test_decisions_go_to_the_cache_each_path_resolves_to(tmp_path, monkeypatch, 
         {"path": str(proj / "essay.md"), "key": "k2", "choice": "KEEP"},
         {"path": str(loose), "key": "k3", "choice": {"text": "licensed"}}]})
     project_cache = proj.resolve() / ".prosefix" / "cache.json"
-    assert (code, out) == (0, {"written": 3, "caches": [str(project_cache), str(user_cache())]})
+    assert (code, out) == (0, {"written": 3, "forgotten": 0, "keys": ["k1", "k2", "k3"],
+                               "caches": [str(project_cache), str(user_cache())]})
     data = json.loads(project_cache.read_text())
     assert data["k1"]["decided_by"] == "user" and data["k1"]["choice"] == "licence"
     assert data["k1"]["word"] == "license" and data["k1"]["options"] == ["licence", "license"]
