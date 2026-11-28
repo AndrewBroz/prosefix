@@ -665,8 +665,46 @@ def test_json_question_without_explain_leaves_it_out():
     from adjudicate import ReviewItem
     item = ReviewItem(1, "question", "Which?", check="c", pass_="stylefix", start=0, end=1,
                       options=("a", "b"), key="k", explain="")
-    q = jsonout._review_item(item, jsonout.utf16_offsets("a"))
+    q = jsonout._review_item(item, "a", jsonout.utf16_offsets("a"))
     assert "explain" not in q and list(q)[-2:] == ["reason", "key"]
+
+
+def _question(word="monday", options=("Monday", "Mondays", "money", "today"), reason="no model configured",
+              start=3):
+    from adjudicate import ReviewItem
+    return ReviewItem(1, "undecided", f"'{word}': {reason}", check="spelling", pass_="proofix",
+                      start=start, end=None if start is None else start + len(word), options=options,
+                      reason=reason, key="k")
+
+
+@pytest.mark.parametrize("options, message", [
+    (("Monday", "Mondays", "money", "today"), "Keep 'monday', or change it to 'Monday', 'Mondays', 'money' or 'today'?"),
+    (("Monday",), "Keep 'monday', or change it to 'Monday'?"),
+    (("monday", "Monday"), "Keep 'monday', or change it to 'Monday'?"),     # the word itself isn't repeated
+])
+def test_json_question_message_is_a_question(options, message):
+    q = jsonout._review_item(_question(options=options), "on monday.", jsonout.utf16_offsets("on monday."))
+    assert q["message"] == message
+
+
+def test_json_question_without_a_place_still_asks():
+    q = jsonout._review_item(_question(start=None), "on monday.", [])
+    assert q["message"] == "Keep it, or change it to 'Monday', 'Mondays', 'money' or 'today'?"
+
+
+def test_json_model_error_is_in_the_summary_once():
+    from types import SimpleNamespace
+    detail = 'custom returned HTTP 500: {"error": "Cannot connect to host dgx-vllm:8000"}'
+    review = [_question(reason=f"model error: {detail}"), _question(word="licence", options=("license",),
+                                                                    reason=f"model error: {detail}")]
+    results = [SimpleNamespace(status="unchanged", review=review)]
+    assert jsonout.model_error(results) == detail
+    assert {jsonout._review_item(i, "on monday.", jsonout.utf16_offsets("on monday."))["reason"] for i in review} == {"model error"}
+    ep = SimpleNamespace(url="http://h/v1", model="m", sources={"url": "config"})
+    assert jsonout.summary(ep, [], detail)["endpoint"] == {"url": "http://h/v1", "model": "m",
+                                                          "source": "config", "error": detail}
+    assert jsonout.summary(ep, [])["endpoint"]["error"] is None
+    assert jsonout.summary(None, [], detail)["endpoint"] is None
 
 
 @needs_vale

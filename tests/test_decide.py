@@ -21,8 +21,8 @@ def decide(monkeypatch, capsys, doc) -> tuple[int, dict]:
     return code, json.loads(capsys.readouterr().out)
 
 
-def run_json(path: Path, capsys, *flags) -> dict:
-    main([str(path), "--json", "--target", "uk", "--llm", "cached", *flags])
+def run_json(path: Path, capsys, *flags, llm="cached") -> dict:
+    main([str(path), "--json", "--target", "uk", "--llm", llm, *flags])
     [f] = json.loads(capsys.readouterr().out)["files"]
     return f
 
@@ -40,6 +40,12 @@ def asked_on(f: dict, text: str) -> list[dict]:
     """The questions whose span overlaps the first `text` in the output (ASCII only)."""
     start = f["output"].index(text)
     return [q for q in questions(f) if q["start"] < start + len(text) and start < q["end"]]
+
+
+def answer(path: Path, f: dict, q: dict, choice) -> dict:
+    """A decision as the plugin sends it: word, options, start and end copied from the question."""
+    return {"path": str(path), "key": q["key"], "choice": choice, "word": word(f, q),
+            "options": q["options"], "start": q["start"], "end": q["end"]}
 
 
 def user_cache() -> Path:
@@ -198,6 +204,89 @@ def test_keep_answer_settles_nothing_else(tmp_path, monkeypatch, capsys):
     f = run_json(p, capsys)
     # proofix may now ask its own question on the first span; stylefix asks only the second
     assert [q["key"] for q in questions(f) if q["pass"] == "stylefix"] == [second["key"]]
+
+
+@needs_vale
+@needs_lt
+def test_keep_answer_settles_the_other_question_on_its_place(tmp_path, monkeypatch, capsys):
+    # British "license" is a verb. Keeping it over stylefix's "licence" must not make
+    # LanguageTool ask whether "license" should be "licence" on the same word.
+    monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("The team received the license on Monday.\n\nThe license is old.\n")
+    f = run_json(p, capsys)
+    first, second = [q for q in questions(f) if word(f, q) == "license"]
+    assert decide(monkeypatch, capsys, {"decisions": [answer(p, f, first, "license")]})[0] == 0
+    f = run_json(p, capsys)
+    assert f["output"] == p.read_text()
+    assert asked_on(f, "license") == []                  # the first "license": nothing asked
+    assert second["key"] in [q["key"] for q in questions(f)]
+    again = run_json(p, capsys)
+    assert asked_on(again, "license") == []
+
+
+@needs_vale
+@needs_lt
+def test_applied_answer_settles_the_other_question_on_its_place(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("The team received the licence on Monday.\n")
+    f = run_json(p, capsys)
+    [q] = [q for q in questions(f) if word(f, q) == "licence"]
+    assert decide(monkeypatch, capsys, {"decisions": [answer(p, f, q, "license")]})[0] == 0
+    f = run_json(p, capsys)
+    assert f["output"] == "The team received the license on Monday.\n"
+    assert asked_on(f, "license") == []
+    p.write_text(f["output"])
+    again = run_json(p, capsys)
+    assert again["status"] == "unchanged" and asked_on(again, "license") == []
+
+
+@needs_lt
+def test_answer_that_capitalises_a_word_applies(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PROSEFIX_NO_LT_SERVER", "1")
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("We met on monday at noon.\n")
+    f = run_json(p, capsys)
+    [q] = [q for q in questions(f) if word(f, q) == "monday"]
+    assert decide(monkeypatch, capsys, {"decisions": [answer(p, f, q, "Monday")]})[0] == 0
+    f = run_json(p, capsys)
+    assert f["output"] == "We met on Monday at noon.\n"
+    assert [c["decided_by"] for c in f["changes"]] == ["user"]
+
+
+def test_none_applies_answers_and_asks_as_cached_does(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("The meter is broken. We packed tents, stoves and maps.\n")
+    none, cached = run_json(p, capsys, llm="none"), run_json(p, capsys)
+    assert none["output"] == cached["output"]
+    assert [q["key"] for q in questions(none)] == [q["key"] for q in questions(cached)] != []
+    [q] = [q for q in questions(none) if q["check"] == "ambiguous"]
+    assert decide(monkeypatch, capsys, {"decisions": [answer(p, none, q, "metre")]})[0] == 0
+    none = run_json(p, capsys, llm="none")
+    assert "The metre is broken." in none["output"]
+    assert [c["decided_by"] for c in none["changes"]] == ["user"]
+    assert none["output"] == run_json(p, capsys)["output"]
+
+
+def test_none_ignores_the_models_answers(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("The meter is broken.\n")
+    [q] = [q for q in questions(run_json(p, capsys)) if q["check"] == "ambiguous"]
+    cache = tmp_path / ".prosefix" / "cache.json"
+    cache.parent.mkdir()
+    cache.write_text(json.dumps({q["key"]: {"word": "meter", "choice": "metre", "confidence": 0.9,
+                                            "reason": "a length", "context": ""}}))
+    assert "The metre is broken." in run_json(p, capsys)["output"]
+    none = run_json(p, capsys, llm="none")
+    assert none["output"] == "The meter is broken.\n"
+    assert q["key"] in [x["key"] for x in questions(none)]
+    assert json.loads(cache.read_text())[q["key"]]["choice"] == "metre"      # never rewritten
 
 
 @needs_vale

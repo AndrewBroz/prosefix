@@ -36,38 +36,66 @@ def file_entry(r) -> dict:
                          "decided_by": c.decided_by, "confidence": round(c.confidence, 3),
                          "depends_on": list(c.depends_on)} for c in r.changes]
     m = utf16_offsets(r.output)
-    entry["review"] = [_review_item(i, m) for i in r.review]
+    entry["review"] = [_review_item(i, r.output, m) for i in r.review]
     entry["output"] = r.output
     return entry
 
 
-def _review_item(i, m: list[int]) -> dict:
+def _review_item(i, output: str, m: list[int]) -> dict:
     """A review item with options is a question: it also gets its span in output
-    (m maps output's code points to UTF-16), its options, its explanation when it has
-    one, and its cache key."""
+    (m maps output's code points to UTF-16), its options, its explanation when it has one, and its cache key.
+    Its message asks the question; its reason says only in short why no model answered."""
     out = {"pass": i.pass_, "line": i.line, "kind": i.kind, "check": i.check, "message": i.message}
     if not i.options:
         return out
+    word = None
     if i.start is not None:
         out["start"], out["end"] = m[i.start], m[i.end]
+        word = output[i.start:i.end]
+    out["message"] = question(word, i.options)
     out.update(options=list(i.options), suggestion=i.suggestion,
                confidence=None if i.confidence is None else round(i.confidence, 3),
-               reason=i.reason)
+               reason=MODEL_ERROR if i.reason.startswith(MODEL_ERROR + ":") else i.reason)
     if i.explain:
         out["explain"] = i.explain
     out["key"] = i.key
     return out
 
 
-def summary(endpoint, skipped) -> dict:
+# adjudicate's reason for an item whose batch the model failed: "model error: <details>"
+MODEL_ERROR = "model error"
+
+
+def question(word: str | None, options) -> str:
+    """"Keep 'monday', or change it to 'Monday' or 'today'?" An option equal to the word
+    isn't repeated. Without a place in the output, the word is "it"."""
+    keep = "it" if word is None else f"'{word}'"
+    shown = [f"'{o}'" for o in options if o != word]
+    if not shown:
+        return f"Keep {keep}?"
+    choices = shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} or {shown[-1]}"
+    return f"Keep {keep}, or change it to {choices}?"
+
+
+def model_error(results) -> str | None:
+    """The first model failure among the results' questions: its details, once."""
+    for r in results:
+        for i in getattr(r, "review", None) or ():
+            if i.options and i.reason.startswith(MODEL_ERROR + ":"):
+                return i.reason.removeprefix(MODEL_ERROR + ":").strip()
+    return None
+
+
+def summary(endpoint, skipped, error: str | None = None) -> dict:
+    """error: the run's first model failure (model_error), or None."""
     ep = None if endpoint is None else {"url": endpoint.url, "model": endpoint.model,
-                                        "source": endpoint.sources.get("url", "")}
+                                        "source": endpoint.sources.get("url", ""), "error": error}
     return {"schema": 1, "prosefix": __version__, "endpoint": ep,
             "skipped": [{"what": s.what, "why": s.why, "fix": s.fix} for s in skipped]}
 
 
 def document(results, endpoint, skipped) -> dict:
-    return {**summary(endpoint, skipped), "files": [file_entry(r) for r in results]}
+    return {**summary(endpoint, skipped, model_error(results)), "files": [file_entry(r) for r in results]}
 
 
 def line(entry: dict, type_: str) -> str:

@@ -64,6 +64,16 @@ class SharedCache(_Flushable, Cache):
         return Cache.get(self, k)
 
 
+class UserAnswers(SharedCache):
+    """The cache as --llm none sees it: the user's answers only. The model's
+    cached answers are never read, and never rewritten, since without a model
+    no new one arrives."""
+
+    def get(self, k: str) -> dict | None:
+        hit = SharedCache.get(self, k)
+        return hit if (hit or {}).get("decided_by") == "user" else None
+
+
 class SharedCommaCache(_Flushable, CommaCache):
     _base = CommaCache
 
@@ -94,13 +104,17 @@ _OPEN: dict[Path, Caches] = {}
 
 
 def caches_for(settings: Settings, mode: str) -> Caches:
-    """mode: use (read and write), replay (read; written only if new answers arrive), off (none)."""
+    """mode: use (read and write), replay (read; written only if new answers arrive),
+    user (the user's answers only, for --llm none), off (none)."""
     if mode == "off" or settings.cache is None:
         return Caches(Cache(None), CommaCache(None))
     with _LOCK:
         if settings.cache not in _OPEN:
-            _OPEN[settings.cache] = Caches(SharedCache(settings.cache),
-                                           SharedCommaCache(settings.cache.with_name("commas.json")))
+            # comma placements are the model's: --llm none reads none of them
+            commas = (CommaCache(None) if mode == "user"
+                      else SharedCommaCache(settings.cache.with_name("commas.json")))
+            answers = UserAnswers if mode == "user" else SharedCache
+            _OPEN[settings.cache] = Caches(answers(settings.cache), commas)
         return _OPEN[settings.cache]
 
 
