@@ -83,9 +83,9 @@ def test_dash_survives_next_to_protected_quotes():
 
 
 def test_entity_dash_is_restyled_in_the_same_run():
-    text = "a &mdash; b\n"
+    text = "Up &mdash; down\n"
     r = run(text, target="us")
-    assert r.output == "a—b\n"
+    assert r.output == "Up—down\n"
     assert apply_changes(text, r.changes) == r.output
     assert run(r.output, target="us").output == r.output
     assert {c.pass_ for c in r.changes} <= {"stylefix", "proofix"}
@@ -651,3 +651,13 @@ def test_proofix_questions_keep_their_place_after_a_stylefix_change(monkeypatch)
     q, inside = run.review
     assert body[q.start:q.end] == "monday"
     assert inside.start is None                     # inside stylefix's change: no place in the body
+def test_capitals_is_a_proof_tier_on_by_default(tmp_path, capsys):
+    assert "capitals" in PROOF_TIERS
+    p = tmp_path / "n.md"
+    p.write_text("the meeting ran late. we left.\n")
+    base = [str(p), "--llm", "none", "--only", "proof", "--skip", "mechanical,adjudicated,typos,commas"]
+    assert main(base + ["--diff"]) == 0
+    assert "+The meeting ran late. We left." in capsys.readouterr().out
+    base[-1] += ",capitals"
+    assert main(base + ["--diff"]) == 0
+    assert capsys.readouterr().out == ""
