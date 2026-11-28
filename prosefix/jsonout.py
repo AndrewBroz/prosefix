@@ -41,10 +41,16 @@ def file_entry(r) -> dict:
     return entry
 
 
+# adjudicate's reason for an item whose batch the model failed: "model error: <details>"
+MODEL_ERROR = "model error"
+_FAILED = MODEL_ERROR + ":"
+
+
 def _review_item(i, output: str, m: list[int]) -> dict:
     """A review item with options is a question: it also gets its span in output
-    (m maps output's code points to UTF-16), its options, its explanation when it has one, and its cache key.
-    Its message asks the question; its reason says only in short why no model answered."""
+    (m maps output's code points to UTF-16), its options, its explanation when it
+    has one, and its cache key. Its message asks the question. Its reason gives no
+    error's details: model_error reports those once."""
     out = {"pass": i.pass_, "line": i.line, "kind": i.kind, "check": i.check, "message": i.message}
     if not i.options:
         return out
@@ -55,15 +61,11 @@ def _review_item(i, output: str, m: list[int]) -> dict:
     out["message"] = question(word, i.options)
     out.update(options=list(i.options), suggestion=i.suggestion,
                confidence=None if i.confidence is None else round(i.confidence, 3),
-               reason=MODEL_ERROR if i.reason.startswith(MODEL_ERROR + ":") else i.reason)
+               reason=MODEL_ERROR if i.reason.startswith(_FAILED) else i.reason)
     if i.explain:
         out["explain"] = i.explain
     out["key"] = i.key
     return out
-
-
-# adjudicate's reason for an item whose batch the model failed: "model error: <details>"
-MODEL_ERROR = "model error"
 
 
 def question(word: str | None, options) -> str:
@@ -80,9 +82,9 @@ def question(word: str | None, options) -> str:
 def model_error(results) -> str | None:
     """The first model failure among the results' questions: its details, once."""
     for r in results:
-        for i in getattr(r, "review", None) or ():
-            if i.options and i.reason.startswith(MODEL_ERROR + ":"):
-                return i.reason.removeprefix(MODEL_ERROR + ":").strip()
+        for i in r.review:
+            if i.options and i.reason.startswith(_FAILED):
+                return i.reason.removeprefix(_FAILED).strip()
     return None
 
 

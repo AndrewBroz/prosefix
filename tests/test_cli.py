@@ -772,16 +772,17 @@ def test_json_one_question_per_span_stylefix_first(tmp_path, capsys):
 
 @needs_vale
 def test_json_output_is_what_a_write_gives(tmp_path, capsys):
-    # Without a model, a capitalised swap is a question when an answer can be stored,
-    # and is applied under --llm none. --json and a write agree in both cases.
+    # Without a model, a capitalised swap is a question when an answer can be stored
+    # (--llm none included), and is applied under --no-cache. --json and a write agree.
     p = tmp_path / "n.md"
     outputs = {}
-    for llm in ("auto", "none"):
+    for flags in (["--llm", "auto"], ["--llm", "none"], ["--llm", "none", "--no-cache"]):
         p.write_text("We like the Color of it.\n")
-        main([str(p), "--json", "--target", "uk", "--llm", llm])
+        main([str(p), "--json", "--target", "uk", *flags])
         [f] = json.loads(capsys.readouterr().out)["files"]
-        main([str(p), "--target", "uk", "--llm", llm, "-q"])
+        main([str(p), "--target", "uk", *flags, "-q"])
         assert p.read_text() == f["output"]
-        outputs[llm] = (f["output"], [q["check"] for q in _questions(f)])
-    assert outputs == {"auto": ("We like the Color of it.\n", ["capitalized"]),
-                       "none": ("We like the Colour of it.\n", [])}
+        outputs[" ".join(flags)] = (f["output"], [q["check"] for q in _questions(f)])
+    assert outputs == {"--llm auto": ("We like the Color of it.\n", ["capitalized"]),
+                       "--llm none": ("We like the Color of it.\n", ["capitalized"]),
+                       "--llm none --no-cache": ("We like the Colour of it.\n", [])}

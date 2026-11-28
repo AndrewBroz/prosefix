@@ -348,14 +348,15 @@ def _answered_place(e: dict, result: FileResult) -> tuple[int, int] | None:
         return None
     if result.original[s:t] != e.get("word"):
         return None
-    lo, hi, delta = s, t, 0
-    for c in sorted(result.changes, key=lambda c: c.start):
-        if c.end <= s and c.start < s:          # wholly before the place
-            delta += len(c.after) - (c.end - c.start)
-        elif c.start < t or (c.start == c.end == s):
-            lo, hi = min(lo, c.start), max(hi, c.end)
-            hi += len(c.after) - (c.end - c.start)
-    return lo + delta, hi + delta
+    lo, hi = s, t                   # in the input
+    before = within = 0             # how much changes before the place, and in it, grow the text
+    for c in result.changes:
+        grow = len(c.after) - (c.end - c.start)
+        if c.start < s and c.end <= s:
+            before += grow
+        elif c.start < t or c.start == s:       # overlaps the place, or is inserted at it
+            lo, hi, within = min(lo, c.start), max(hi, c.end), within + grow
+    return lo + before, hi + before + within
 
 
 def _process(label: str, text: str, settings: Settings, endpoint, caches: Caches,
