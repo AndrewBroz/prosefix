@@ -68,7 +68,7 @@ dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "prosefix"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "adjudicate" },
@@ -184,7 +184,7 @@ wheels = [
 
 [[package]]
 name = "stylefix"
-version = "0.12.0"
+version = "0.13.0"
 source = { editable = "../stylefix" }
 dependencies = [
     { name = "adjudicate" },
