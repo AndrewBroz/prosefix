@@ -183,7 +183,7 @@ A named convention settles one matter for good. It overrides the style guide's r
 | `quote_punctuation` | `inside`, `logical` | `--quote-punctuation` |
 | `numbers` | `words`, `numerals` | `--numbers` |
 
-`numbers = "words"` spells out numbers below the guide's threshold (below 10 when the guide has none). `numerals` leaves numerals as written. Nothing turns words into numerals. This is 0.5.0 (next release).
+`numbers = "words"` spells out numbers below the guide's threshold (below 10 when the guide has none). `numerals` leaves numerals as written. Nothing turns words into numerals. New in 0.5.0.
 
 ## JSON
 
@@ -231,7 +231,7 @@ Known limits: an answer to a proofix compound question applies to every occurren
 
 `--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the configured endpoint's uses its key, timeout and thinking switch, so a change of model keeps them. The configured endpoint is the one a plain run uses: from prosefix's config file, adjudicate's (`~/.config/adjudicate/config.toml`) or the `PROSEFIX_LLM_*` and `ADJUDICATE_LLM_*` variables. `--setup` writes a key that came from a variable as `api_key_env` naming it, never as its value. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
 
-## Release notes: 0.5.0 (next release)
+## Release notes: 0.5.0
 
 - Voice and the conventions are new; see [Voice and conventions](#voice-and-conventions).
 - Settings files now layer. Every settings file from the note's folder up to the topmost applies, and the nearest wins key by key. A value is replaced, not merged, so a folder's `skip` replaces the vault's. Before, the nearest file replaced all the others.
