@@ -29,7 +29,7 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.6.0** (2026-11-29) adds the `quote_marks` convention and its `--quote-marks` flag. The plugin's Straight quotes setting passes `--quote-marks straight`.
 
-**0.7.0** (2026-11-29) renames `quote_marks` to `characters` (`typographic`, `keyboard`), and `keyboard` writes dashes as typed too. The old name and flag still work. The plugin's Keyboard characters setting passes `--characters keyboard`. It also adds the `uk_endings` convention (`ise`, `ize`).
+**0.7.0** (2026-11-29) renames `quote_marks` to `characters` (`typographic`, `keyboard`), and `keyboard` writes dashes as typed too. The old name and flag still work. The plugin's Keyboard characters setting passes `--characters keyboard`. It also adds the `uk_spelling` convention (`ise`, `oxford`).
 
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
@@ -100,7 +100,7 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
 ```
 
 - `settings.skip` lists the tiers skipped, from flags, the project file and front matter. The tier `capitals` (prosefix 0.4.0, proofix 0.9.0) fixes capital letters and is on by default. The plugin's "Fix capital letters" setting, when off, passes `--skip capitals`. Its changes and questions carry `check: "capitals"`.
-- `settings.voice` and `settings.voice_source` (0.5.0) are always present. `voice` is `plain` or `own`. `voice_source` is `flag`, `front matter`, `project` or `default`. `settings.conventions` (0.5.0) is present only when a named convention is set. It maps each convention that is set to its value: `serial_comma` (`always` or `never`), `quote_punctuation` (`inside` or `logical`), `numbers` (`words` or `numerals`) and, from 0.7.0, `characters` (`typographic` or `keyboard`) and `uk_endings` (`ise` or `ize`). The 0.6.0 name `quote_marks` is reported as `characters`. See "Voice and conventions" below.
+- `settings.voice` and `settings.voice_source` (0.5.0) are always present. `voice` is `plain` or `own`. `voice_source` is `flag`, `front matter`, `project` or `default`. `settings.conventions` (0.5.0) is present only when a named convention is set. It maps each convention that is set to its value: `serial_comma` (`always` or `never`), `quote_punctuation` (`inside` or `logical`), `numbers` (`words` or `numerals`) and, from 0.7.0, `characters` (`typographic` or `keyboard`) and `uk_spelling` (`ise` or `oxford`). The 0.6.0 name `quote_marks` is reported as `characters`. See "Voice and conventions" below.
 - `status` is one of `changed`, `unchanged`, `skipped` or `error`. For `error`, only `path`, `status`, `reason` and `settings` are present.
 - `changes` have offsets into the input, as in schema 1. They are the composed changes from input to `output`.
 - A change that lists `depends_on` supersedes the changes it names; those are listed but not applied. The changes no other change supersedes, applied to the input, give `output`.
@@ -176,7 +176,7 @@ A named convention fixes one of those matters for the note, under either voice. 
 | `quote_punctuation` | `inside`, `logical` | `--quote-punctuation` |
 | `numbers` | `words`, `numerals` | `--numbers` |
 | `characters` | `typographic`, `keyboard` | `--characters` |
-| `uk_endings` | `ise`, `ize` | `--uk-endings` |
+| `uk_spelling` | `ise`, `oxford` | `--uk-spelling` |
 
 Each is a key in front matter (`prosefix: {voice: own, serial_comma: always}`) and in a settings file. A flag beats front matter, which beats a settings file, as for `target`. `prosefix --settings` reports them: its text line ends with `voice own (front matter)` and each convention set, such as `serial_comma always`; `--settings --json` gives the `settings` object above.
 

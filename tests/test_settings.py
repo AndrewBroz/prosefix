@@ -294,7 +294,7 @@ def test_a_folder_accept_file_may_not_leave_the_project(tmp_path):
 @pytest.mark.parametrize("key, good", [("voice", "plain, own"), ("serial_comma", "always, never"),
                                        ("quote_punctuation", "inside, logical"),
                                        ("numbers", "words, numerals"),
-                                       ("characters", "typographic, keyboard"), ("uk_endings", "ise, ize"),
+                                       ("characters", "typographic, keyboard"), ("uk_spelling", "ise, oxford"),
                                        ("quote_marks", "curly, straight")])
 @pytest.mark.parametrize("where", ["front matter", "file"])
 def test_an_unknown_voice_or_convention_is_an_error(tmp_path, where, key, good):

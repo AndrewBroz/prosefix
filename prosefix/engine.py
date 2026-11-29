@@ -606,7 +606,7 @@ def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> lis
 
 
 # What each named convention takes out of the offer: the question it already answers.
-# characters and uk_endings answer none: neither is ever a question.
+# characters and uk_spelling answer none: neither is ever a question.
 _ANSWERED = {"serial_comma": "serial-comma", "quote_punctuation": "punctuation", "numbers": "numbers"}
 
 
@@ -655,8 +655,8 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
         style_skip |= VARIETY_TIERS
     style_offer, proof_offer = offer_for(settings)
     overrides = guide_overrides(settings)
-    # UK English uses -ise in every guide unless the note asks for -ize (realize, organization).
-    ize = settings.conventions.get("uk_endings") == "ize"
+    # UK English uses -ise in every guide unless the note asks for Oxford spelling (realize, but analyse).
+    ize = settings.conventions.get("uk_spelling") == "oxford"
     style_opts = style.Options(target=settings.target, style=settings.style,
                                accept=style_accept, parallel=parallel, skip=style_skip,
                                require_vale=False, replay_cache=replay,

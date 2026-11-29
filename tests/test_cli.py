@@ -901,12 +901,14 @@ def test_straight_quote_marks_from_front_matter(tmp_path, capsys):
     assert note.read_text().endswith('He said "it works" and it\'s fine.\n')
 
 
-def test_uk_endings_ize_keeps_oxford_spelling(tmp_path):
+def test_uk_spelling_oxford_keeps_oxford_spelling(tmp_path):
+    # Oxford spelling is a word list, not a swap of endings: -ize where the suffix is
+    # Greek, but analyse and advertise keep their s.
     (tmp_path / "prosefix.toml").write_text("")
     note = tmp_path / "n.md"
-    note.write_text("We will organize and realise it.\n")
-    assert main(["--llm", "none", "--only", "style", "--target", "uk", "--uk-endings", "ize", str(note)]) == 0
-    assert note.read_text() == "We will organize and realize it.\n"
-    note.write_text("We will organize and realise it.\n")
+    note.write_text("We will organize and realise it, analyze it and advertize it.\n")
+    assert main(["--llm", "none", "--only", "style", "--target", "uk", "--uk-spelling", "oxford", str(note)]) == 0
+    assert note.read_text() == "We will organize and realize it, analyse it and advertise it.\n"
+    note.write_text("We will organize and realise it, analyze it and advertize it.\n")
     assert main(["--llm", "none", "--only", "style", "--target", "uk", str(note)]) == 0
-    assert note.read_text() == "We will organise and realise it.\n"
+    assert note.read_text() == "We will organise and realise it, analyse it and advertise it.\n"

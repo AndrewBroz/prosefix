@@ -432,7 +432,7 @@ serial_comma	"always" or "never"	named convention
 quote_punctuation	"inside" or "logical"	named convention
 numbers	"words" or "numerals"	named convention
 characters	"typographic" or "keyboard"	named convention
-uk_endings	"ise" or "ize"	named convention
+uk_spelling	"ise" or "oxford"	named convention
 exclude	list of globs	files skipped in directory walks
 accept	list of strings	words and phrases never changed
 accept_file	string	file of accept entries, one per line
@@ -533,7 +533,7 @@ and the named conventions
 .BR numbers ,
 .B characters
 and
-.BR uk_endings .
+.BR uk_spelling .
 Without
 .BR prosefix.target ,
 a
@@ -582,7 +582,7 @@ serial_comma	always, never	\-\-serial\-comma
 quote_punctuation	inside, logical	\-\-quote\-punctuation
 numbers	words, numerals	\-\-numbers
 characters	typographic, keyboard	\-\-characters
-uk_endings	ise, ize	\-\-uk\-endings
+uk_spelling	ise, oxford	\-\-uk\-spelling
 .TE
 .PP
 .B characters keyboard
@@ -597,9 +597,10 @@ for an em dash. Its 0.6.0 name,
 and
 .B \-\-quote\-marks
 still work.
-.B uk_endings ize
-keeps \-ize spellings in UK English (realize, organization), as Oxford
-spelling does; the default,
+.B uk_spelling oxford
+uses Oxford spelling in UK English: \-ize where the ending is the Greek
+suffix (realize, organization), but analyse, advertise and exercise, from
+VarCon's list of Oxford spellings. The default,
 .BR ise ,
 writes realise and organisation.
 .PP
