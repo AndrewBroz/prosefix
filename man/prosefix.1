@@ -486,12 +486,22 @@ and
 .B accept_file
 are relative to its own folder.
 .PP
-A folder holding
-.IR .obsidian ,
+The walk stops at a boundary, which it includes. The boundary is the nearest
+repository root at or above the note's folder: a folder holding
 .I .git
 (a file or a directory) or
-.I .hg
-is a boundary. The walk includes that folder and goes no further.
+.IR .hg .
+When there is none, it is the nearest folder holding
+.IR .obsidian .
+When there is neither, it is the filesystem root. So a vault inside a
+repository, such as Quartz's
+.IR content/ ,
+takes the repository's settings file, and a settings file above a plain vault
+doesn't apply.
+.PP
+Every settings file between the note and the boundary is now read. A malformed
+file in a parent folder, or an older file there with a key this version doesn't
+know, is now an error for the notes below it.
 .SS Front matter
 A note may override the project:
 .PP
@@ -992,6 +1002,26 @@ to it and is dropped without notice. An answer without
 and
 .B options
 is not carried over.
+.PP
+An answer to a comma question, or to a question about moving a comma or full
+stop inside a closing quote, applies only under
+.BR "voice: own" .
+Under
+.BR plain ,
+the comma tier applies the model's edits and stylefix moves the mark inside. A
+keep applies under either voice. An answer to a comma question doesn't apply
+under
+.BR "\-\-llm none" ,
+since the comma tier has no results without its cache.
+.PP
+After a note switches to
+.BR own ,
+the comma tier asks the model again about each sentence where a comma question
+can arise, because
+.B own
+has its own comma cache. Under
+.B "\-\-llm cached"
+right after the switch, it offers no comma questions until a run with a model.
 .SH SETTINGS
 .B \-\-settings
 prints each file's target, style guide and voice, and where each came from,

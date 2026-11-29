@@ -323,3 +323,37 @@ def test_a_vault_or_repository_stops_the_walk(tmp_path, marker):
     assert (p.root, p.source, p.values) == (vault, vault / "prosefix.toml", {"voice": "own"})
     s = resolve(vault / "notes" / "n.md", "Plain words only.\n", {}, p)
     assert (s.target_source, s.voice, s.cache) == ("default", "own", vault / ".prosefix" / "cache.json")
+
+
+def test_a_repository_root_is_the_boundary_over_a_vault_inside_it(tmp_path):
+    # Quartz: the repository holds the settings, the vault is its content/ folder
+    (tmp_path / "prosefix.toml").write_text('target = "us"\n')     # above the repository
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "prosefix.toml").write_text('target = "uk"\n')
+    (repo / "content" / ".obsidian").mkdir(parents=True)
+    find_project.cache_clear()
+    p = find_project(repo / "content" / "n.md")
+    assert (p.root, p.source, p.values) == (repo, repo / "prosefix.toml", {"target": "uk"})
+
+
+def test_a_file_above_a_plain_vault_is_ignored(tmp_path):
+    (tmp_path / "prosefix.toml").write_text('target = "uk"\n')
+    vault = tmp_path / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    find_project.cache_clear()
+    p = find_project(vault / "n.md")
+    assert (p.root, p.source, p.values) == (None, None, {})
+
+
+def test_a_linked_cache_names_the_file_that_set_cache(tmp_path):
+    root = tmp_path / "proj"
+    (root / "docs").mkdir(parents=True)
+    (tmp_path / "out.json").write_text("{}")
+    (root / "c").mkdir()
+    (root / "c" / "commas.json").symlink_to(tmp_path / "out.json")      # written beside the cache
+    (root / "prosefix.toml").write_text('cache = "c/cache.json"\n')
+    (root / "docs" / "prosefix.toml").write_text('target = "uk"\n')
+    find_project.cache_clear()
+    with pytest.raises(SettingsError, match=r"proj/prosefix.toml: cache file .*commas.json"):
+        resolve(root / "docs" / "n.md", "x\n", {}, find_project(root / "docs" / "n.md"))

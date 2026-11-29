@@ -20,9 +20,6 @@ PROOF_TIERS = ("hygiene", "mechanical", "basics", "typos", "adjudicated", "capit
                "compounds", "commas")
 TIERS = STYLE_TIERS + PROOF_TIERS
 SETTINGS_FILES = ("prosefix.toml", ".prosefix.toml")
-# A folder holding one of these directories is a vault or a repository. Settings above it
-# don't apply. A .git file (a worktree or submodule) marks a repository root too.
-BOUNDARIES = (".obsidian", ".git", ".hg")
 FRONT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---\r?\n", re.S)
 
 VOICES = ("plain", "own")
@@ -129,13 +126,18 @@ def _settings_file(d: Path) -> tuple[Path, dict] | None:
     return None
 
 
+def _is_repository(p: Path) -> bool:
+    """A .git directory, a .git file (a worktree or submodule) or a .hg directory."""
+    return (p / ".git").exists() or (p / ".hg").is_dir()
+
+
 @functools.lru_cache(maxsize=None)
 def _project_for_dir(d: Path) -> Project:
-    folders = []
-    for p in [d, *d.parents]:
-        folders.append(p)
-        if any((p / b).is_dir() for b in BOUNDARIES) or (p / ".git").is_file():
-            break
+    up = [d, *d.parents]
+    boundary = (next((p for p in up if _is_repository(p)), None)
+                or next((p for p in up if (p / ".obsidian").is_dir()), None)
+                or up[-1])
+    folders = up[:up.index(boundary) + 1]
     files = [f for p in folders if (f := _settings_file(p))]      # nearest first
     if not files:
         return Project(None, None, {})
@@ -152,10 +154,13 @@ def _project_for_dir(d: Path) -> Project:
 def find_project(path: Path) -> Project:
     """The settings that apply to path.
 
-    The walk goes up from path's folder. It stops at the first folder, that folder
-    included, that holds a .obsidian, .git or .hg directory, or a .git file: a vault
-    or repository is a boundary. Without one, it goes to the filesystem root. Every settings file
-    found on the way applies, and the nearer file wins key by key."""
+    The walk goes up from path's folder to a boundary, which it includes. The boundary
+    is the nearest repository root at or above that folder: a folder holding a .git
+    file or directory, or a .hg directory. Without one, it is the nearest folder holding
+    .obsidian. Without either, it is the filesystem root. So a vault inside a repository
+    (Quartz's content/) takes the repository's settings, and a file above a plain vault
+    doesn't apply. Every settings file found on the way applies, and the nearer file
+    wins key by key."""
     d = path if path.is_dir() else path.parent
     return _project_for_dir(d.resolve())
 
@@ -213,7 +218,7 @@ def cache_path(project: Project) -> Path:
         cache = allowed / "prosefix" / "cache.json"
     for f in (cache, cache.with_name("commas.json")):      # every file prosefix will write
         if not f.resolve().is_relative_to(allowed.resolve()):
-            raise SettingsError(f"{project.source or 'settings'}: cache file {f} must be a path inside "
+            raise SettingsError(f"{project.origins.get('cache', project.source) or 'settings'}: cache file {f} must be a path inside "
                                 f"{allowed}, not a link to {f.resolve()}")
     return cache
 

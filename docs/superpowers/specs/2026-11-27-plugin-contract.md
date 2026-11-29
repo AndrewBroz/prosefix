@@ -174,7 +174,12 @@ A named convention fixes one of those matters for the note, under either voice. 
 
 Each is a key in front matter (`prosefix: {voice: own, serial_comma: always}`) and in a settings file. A flag beats front matter, which beats a settings file, as for `target`. `prosefix --settings` reports them: its text line ends with `voice own (front matter)` and each convention set, such as `serial_comma always`; `--settings --json` gives the `settings` object above.
 
-An offered question has the same shape as any question, with `options`, `suggestion`, `key` and the rest, and `--decide` answers it as it does any other. Under `own`, each comma the comma tier would add as optional, and each comma of the author's it would remove, is its own question with `check: "commas"`. A comma the model marks required is applied. A question's `start` and `end` cover the words around that comma. An answer, or a keep, works as it does for any question and survives a later run under either voice.
+An offered question has the same shape as any question, with `options`, `suggestion`, `key` and the rest, and `--decide` answers it as it does any other. Under `own`, each comma the comma tier would add as optional, and each comma of the author's it would remove, is its own question with `check: "commas"`. A comma the model marks required is applied. A question's `start` and `end` cover the words around that comma. An answer, or a keep, works as it does for any question. A keep survives a later run under either voice. Two kinds of answer apply only under `own`:
+
+- An answer to a comma question. Under `plain`, proofix's comma tier applies the model's edits and doesn't look for these answers.
+- An answer to a question about moving a comma or full stop inside a closing quote. Under `plain`, stylefix moves the mark inside whatever the answer was.
+
+An answer to a comma question also needs the comma tier's results, so it doesn't apply under `--llm none`. The comma tier caches its `own` results apart from its `plain` ones. After a note switches to `own`, the tier asks the model again about each sentence where a comma question can arise. Under `--llm cached` right after the switch, it offers no comma questions until a run with a model.
 
 The four flags go to prosefix as options of a run and of `--settings`. They are not options of `--decide`.
 
@@ -186,7 +191,8 @@ Before 0.5.0, the nearest settings file replaced all the others. Now every setti
 - The topmost file is the project. Its folder holds the cache, so notes in a nested project now use the topmost file's cache. A per-subfolder `.prosefix/cache.json` is no longer used. `--decide` writes to the cache that its `path` resolves to under the same rule.
 - Only the topmost file may set `cache`. Another file that sets it is a settings error.
 - A folder file's `exclude` and `accept_file` are relative to that file's own folder.
-- A folder holding `.obsidian`, `.git` (a file or a directory) or `.hg` is a boundary. The walk includes that folder and goes no further.
+- The walk stops at a boundary, which it includes. The boundary is the nearest repository root at or above the note's folder: a folder holding `.git` (a file or a directory) or `.hg`. When there is none, it is the nearest folder holding `.obsidian`. When there is neither, it is the filesystem root. So a vault inside a repository, such as Quartz's `content/`, takes the repository's settings file, and a settings file above a plain vault doesn't apply.
+- Every settings file between the note and the boundary is now read. A malformed file in a parent folder, or an older file there with a key this version doesn't know, is now an error for the notes below it.
 - A value from any settings file has source `project`.
 
 ### `prosefix --doctor --json`

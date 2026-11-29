@@ -219,7 +219,7 @@ One answer can change the sentence of another question in the same note, and so 
 
 **Keeping a change undone.** When you undo one change, `{"path": …, "keep": {"check": …, "before": …, "after": …, "start": …, "end": …}}` tells prosefix not to make it again. Copy `check`, `before` and `after` from the change; `start` and `end` are the UTF-16 span of `before` in the note now. Every later run leaves the text at that place as it is, found by its offsets or, if the note changed elsewhere, by the text around it. The keep covers that place in that note only. `{"path": …, "forget": key}` removes an answer or a keep by its key, as `keys` gave it; the note itself is not changed.
 
-Known limits: an answer to a proofix compound question applies to every occurrence of that form. An answer whose edit overlaps a stylefix edit loses to it and is dropped without notice. An answer without `word` and `options` is not carried over.
+Known limits: an answer to a proofix compound question applies to every occurrence of that form. An answer whose edit overlaps a stylefix edit loses to it and is dropped without notice. An answer without `word` and `options` is not carried over. An answer to a comma question, or to a question about moving a comma or full stop inside a closing quote, applies only under `voice: own`. Under `plain`, the comma tier applies the model's edits and stylefix moves the mark inside. A keep applies under either voice. An answer to a comma question doesn't apply under `--llm none`, since the comma tier has no results without its cache. After a note switches to `own`, the comma tier asks the model again about each sentence where a comma question can arise, because `own` has its own comma cache. Under `--llm cached` right after the switch, it offers no comma questions until a run with a model.
 
 **Settings without a run.** `prosefix --settings PATH…` prints each file's target and style guide, and where each came from, without running any pass: `essay.md: uk (detected), oxford (default for uk), voice plain (default)`, with each convention set added. It takes the same paths, excludes and flags as a run, and looks for no model, so it is quick on a folder. With `--json` it prints one document, `{"schema": 1, "prosefix": …, "files": [...]}`; each file has `path`, `status` (`ok`, `skipped` or `error`), `reason` and `settings`.
 
@@ -238,7 +238,8 @@ Known limits: an answer to a proofix compound question applies to every occurren
 - The topmost file is the project. A nested project's notes now use the topmost file's cache, so a per-subfolder `.prosefix/cache.json` stops being used.
 - Only the topmost file may set `cache`. Another file that sets it is a settings error.
 - A folder file's `exclude` and `accept_file` are relative to its own folder.
-- A folder holding `.obsidian`, `.git` (a file or a directory) or `.hg` is a boundary. The layering never crosses it.
+- The layering stops at a boundary, which it includes. The boundary is the nearest repository root at or above the note's folder: a folder holding `.git` (a file or a directory) or `.hg`. When there is none, it is the nearest folder holding `.obsidian`. When there is neither, it is the filesystem root. So a vault inside a repository, such as Quartz's `content/`, takes the repository's settings file, and a settings file above a plain vault doesn't apply.
+- Every settings file between the note and the boundary is now read. A malformed file in a parent folder, or an older file there with a key this version doesn't know, is now an error for the notes below it.
 - `prosefix --settings` and the JSON `settings` report `voice`, `voice_source` and any conventions set.
 
 ## License
