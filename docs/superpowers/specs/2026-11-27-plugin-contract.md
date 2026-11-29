@@ -25,7 +25,7 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.4.0** (2026-11-28) lets `--decide` keep a change the user undid and forget earlier decisions, marked "0.4.0" below. It supports [revision sessions](../../../../obsidian-prosefix/docs/superpowers/specs/2026-11-28-revision-sessions.md): a change the user undid stays undone, and undoing a run forgets the decisions made in it.
 
-**0.5.0** (next release; Andrew sets the number) adds `prosefix --settings --json` and the `guide` and `style_source` settings, marked "0.5.0" below.
+**0.5.0** (next release; Andrew sets the number) adds `prosefix --settings --json` and the `guide` and `style_source` settings. It also adds voice and named conventions, and it changes how settings files combine. Each is marked "0.5.0" below.
 
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
@@ -82,7 +82,7 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
 
 ```json
 {"type":"file","path":"/v/Drafts/essay.md","status":"changed","reason":"","input_sha256":"9f2c…",
- "settings":{"target":"uk","style":null,"only":["style","proof"],"skip":[],"target_source":"detected","guide":"oxford","style_source":"default","detected":{"uk":6,"us":0}},
+ "settings":{"target":"uk","style":null,"only":["style","proof"],"skip":[],"target_source":"detected","guide":"oxford","style_source":"default","voice":"own","voice_source":"front matter","conventions":{"serial_comma":"always"},"detected":{"uk":6,"us":0}},
  "changes":[{"id":"s1","pass":"stylefix","check":"Spelling.Variant","start":10,"end":16,"line":3,"before":"color","after":"colour","reason":"…","decided_by":"rule","confidence":1.0,"depends_on":[]}],
  "review":[
    {"pass":"stylefix","line":12,"kind":"undecided","check":"ambiguous","message":"Keep 'license', or change it to 'licence'?",
@@ -96,6 +96,7 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
 ```
 
 - `settings.skip` lists the tiers skipped, from flags, the project file and front matter. The tier `capitals` (prosefix 0.4.0, proofix 0.9.0) fixes capital letters and is on by default. The plugin's "Fix capital letters" setting, when off, passes `--skip capitals`. Its changes and questions carry `check: "capitals"`.
+- `settings.voice` and `settings.voice_source` (0.5.0) are always present. `voice` is `plain` or `own`. `voice_source` is `flag`, `front matter`, `project` or `default`. `settings.conventions` (0.5.0) is present only when a named convention is set. It maps each convention that is set to its value: `serial_comma` (`always` or `never`), `quote_punctuation` (`inside` or `logical`) and `numbers` (`words` or `numerals`). See "Voice and conventions" below.
 - `status` is one of `changed`, `unchanged`, `skipped` or `error`. For `error`, only `path`, `status`, `reason` and `settings` are present.
 - `changes` have offsets into the input, as in schema 1. They are the composed changes from input to `output`.
 - A change that lists `depends_on` supersedes the changes it names; those are listed but not applied. The changes no other change supersedes, applied to the input, give `output`.
@@ -146,17 +147,47 @@ It resolves each file's settings, as a run would, and runs no passes. It takes t
 ```json
 {"schema":1,"prosefix":"0.5.0","files":[
   {"path":"/v/Drafts/essay.md","status":"ok","reason":null,
-   "settings":{"target":"uk","style":null,"only":["style","proof"],"skip":[],"target_source":"detected","guide":"oxford","style_source":"default","detected":{"uk":6,"us":0}}},
+   "settings":{"target":"uk","style":null,"only":["style","proof"],"skip":[],"target_source":"detected","guide":"oxford","style_source":"default","voice":"own","voice_source":"front matter","conventions":{"serial_comma":"always"},"detected":{"uk":6,"us":0}}},
   {"path":"/v/notes.md","status":"skipped","reason":"prosefix: off","settings":{…}},
   {"path":"/v/gone.md","status":"error","reason":"no such file","settings":{…}}]}
 ```
 
-`status` is `ok`, `skipped` (front matter `prosefix: off`) or `error`; an error's `settings` are the defaults. It exits 0. `settings` is the object a run reports. Two of its fields are new in 0.5.0, in every run's `settings` too:
+`status` is `ok`, `skipped` (front matter `prosefix: off`) or `error`; an error's `settings` are the defaults. It exits 0. `settings` is the object a run reports. Its `guide` and `style_source` fields are new in 0.5.0, in every run's `settings` too (`voice`, `voice_source` and `conventions` are described under "Voice and conventions"):
 
 - `guide`: the style guide the passes use, which is `style` when it is set, else the target's default (`chicago` for us, `oxford` for uk). `style` stays the value as set, null when automatic.
 - `style_source`: where `style` came from: `flag`, `front matter`, `project` or `default`.
 
 So the plugin can label an automatic guide "Automatic (Oxford)" before a run, and again when the target changes.
+
+### Voice and conventions (0.5.0)
+
+A note's `voice` says what kind of writing it is. Under `plain`, the default, prosefix applies the model's confident picks in matters of taste. Under `own`, it keeps the author's text and offers those picks as questions, each with prosefix's pick as the `suggestion`. The matters of taste are the serial comma, a comma or full stop at a closing quote, numbers spelled out, compound forms and optional commas.
+
+A named convention fixes one of those matters for the note, under either voice. It is never offered as a question; only its exceptions are left to the model. A convention overrides the style guide's rule for that matter.
+
+| Setting | Values | Flag |
+|---|---|---|
+| `voice` | `plain` (default), `own` | `--voice` |
+| `serial_comma` | `always`, `never` | `--serial-comma` |
+| `quote_punctuation` | `inside`, `logical` | `--quote-punctuation` |
+| `numbers` | `words`, `numerals` | `--numbers` |
+
+Each is a key in front matter (`prosefix: {voice: own, serial_comma: always}`) and in a settings file. A flag beats front matter, which beats a settings file, as for `target`. `prosefix --settings` reports them: its text line ends with `voice own (front matter)` and each convention set, such as `serial_comma always`; `--settings --json` gives the `settings` object above.
+
+An offered question has the same shape as any question, with `options`, `suggestion`, `key` and the rest, and `--decide` answers it as it does any other. Under `own`, each comma the comma tier would add as optional, and each comma of the author's it would remove, is its own question with `check: "commas"`. A comma the model marks required is applied. A question's `start` and `end` cover the words around that comma. An answer, or a keep, works as it does for any question and survives a later run under either voice.
+
+The four flags go to prosefix as options of a run and of `--settings`. They are not options of `--decide`.
+
+### Settings files layer (0.5.0)
+
+Before 0.5.0, the nearest settings file replaced all the others. Now every settings file from the note's folder up to the topmost applies, and the nearest wins key by key. A value is replaced, not merged, and lists are replaced too: a folder's `skip` replaces the vault's.
+
+- Each folder holds at most one settings file, found as before: `prosefix.toml`, then `.prosefix.toml`, then `pyproject.toml`'s `[tool.prosefix]`.
+- The topmost file is the project. Its folder holds the cache, so notes in a nested project now use the topmost file's cache. A per-subfolder `.prosefix/cache.json` is no longer used. `--decide` writes to the cache that its `path` resolves to under the same rule.
+- Only the topmost file may set `cache`. Another file that sets it is a settings error.
+- A folder file's `exclude` and `accept_file` are relative to that file's own folder.
+- A folder holding `.obsidian`, `.git` (a file or a directory) or `.hg` is a boundary. The walk includes that folder and goes no further.
+- A value from any settings file has source `project`.
 
 ### `prosefix --doctor --json`
 

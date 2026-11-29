@@ -163,6 +163,29 @@ each note's own spelling decides; see
 Style guide, as stylefix's
 .BR \-\-style .
 .TP
+.BR \-\-voice " " {plain|own}
+What to do with matters of taste; see
+.BR VOICE .
+.B plain
+(the default) applies prosefix's confident picks.
+.B own
+keeps the author's text and offers each pick as a question.
+.TP
+.BR \-\-serial\-comma " " {always|never}
+Named convention for the serial comma. Overrides the style guide.
+.TP
+.BR \-\-quote\-punctuation " " {inside|logical}
+Named convention for a comma or full stop at a closing quote: inside the
+quotes, or placed by logic. Overrides the style guide.
+.TP
+.BR \-\-numbers " " {words|numerals}
+Named convention for numbers.
+.B words
+spells out numbers below the guide's threshold (below 10 when the guide has
+none).
+.B numerals
+leaves numerals as written.
+.TP
 .BR \-\-only " " {style|proof}
 Run one pass only.
 .TP
@@ -394,13 +417,20 @@ or a
 .B [tool.prosefix]
 table in
 .IR pyproject.toml ,
-and uses the first it finds. Keys:
+in each folder, and uses the first it finds in that folder. Every folder's
+file applies, and the nearer file wins key by key; see
+.BR "Layered files" .
+Keys:
 .TS
 l l l.
 target	"us" or "uk"	variety
 style	string	style guide
 only	list of "style", "proof"	passes to run (default both)
 skip	list of tier names	tiers to skip
+voice	"plain" or "own"	matters of taste (default plain)
+serial_comma	"always" or "never"	named convention
+quote_punctuation	"inside" or "logical"	named convention
+numbers	"words" or "numerals"	named convention
 exclude	list of globs	files skipped in directory walks
 accept	list of strings	words and phrases never changed
 accept_file	string	file of accept entries, one per line
@@ -438,6 +468,30 @@ so CI can replay your decisions with
 The model endpoint is never a project setting; it comes only from the flags,
 the environment and the user's config files, so a cloned site cannot direct
 your key elsewhere.
+.SS Layered files
+(0.5.0, next release.) Every settings file from the note's folder up to the
+topmost one applies. The nearer file wins key by key. A value is replaced, not
+merged, so a folder's
+.B skip
+replaces the vault's. Before 0.5.0 the nearest file replaced all the others.
+.PP
+The topmost file is the project. Its folder holds the cache, so a nested
+project's notes now use the topmost file's cache, and a per\-subfolder
+.I .prosefix/cache.json
+stops being used. Only the topmost file may set
+.BR cache ;
+another file that sets it is a settings error. A folder file's
+.B exclude
+and
+.B accept_file
+are relative to its own folder.
+.PP
+A folder holding
+.IR .obsidian ,
+.I .git
+(a file or a directory) or
+.I .hg
+is a boundary. The walk includes that folder and goes no further.
 .SS Front matter
 A note may override the project:
 .PP
@@ -445,6 +499,7 @@ A note may override the project:
 .nf
 prosefix: off
 prosefix: {target: uk, style: oxford, skip: [commas]}
+prosefix: {voice: own, serial_comma: always}
 lang: en-GB
 .fi
 .RE
@@ -457,9 +512,14 @@ skips the note (status
 The mapping may hold only
 .BR target ,
 .BR style ,
-.B only
+.BR only ,
+.BR skip ,
+.B voice
+and the named conventions
+.BR serial_comma ,
+.B quote_punctuation
 and
-.BR skip .
+.BR numbers .
 Without
 .BR prosefix.target ,
 a
@@ -481,6 +541,40 @@ and the project's
 .B accept
 and
 .BR accept_file .
+.SH VOICE
+(0.5.0, next release.) Some choices are taste, not error: the serial comma, a
+comma or full stop at a closing quote, numbers spelled out, compound forms
+(e\-mail, email) and optional commas.
+.B voice
+says what to do with them.
+.TP
+.B plain
+The default, for technical and professional prose. prosefix applies its
+confident picks. Each can be undone on review.
+.TP
+.B own
+For prose with a voice of its own. The author's text stands, and prosefix
+offers its pick as a question with a suggestion. It never removes a comma the
+author wrote unless the answer is yes. Each comma is its own question, with
+.B check
+"commas". A comma that is plainly required is still applied.
+.PP
+A named convention settles one matter for the note, under either voice. It
+overrides the style guide's rule, is never offered as a question, and the model
+only judges its exceptions. The conventions and their values:
+.TS
+l l l.
+serial_comma	always, never	\-\-serial\-comma
+quote_punctuation	inside, logical	\-\-quote\-punctuation
+numbers	words, numerals	\-\-numbers
+.TE
+.PP
+Set them in front matter, in a settings file or with the flags above. A flag
+beats front matter, which beats the settings files. The questions have the
+same shape as any other (see
+.BR JSON )
+and are answered with
+.BR \-\-decide .
 .SH TIERS
 Each tier runs when what it needs is available; otherwise it is skipped and
 reported once. Names for
@@ -619,7 +713,16 @@ and
 .B guide
 (the style guide in use: style when set, else the target's default) and
 .B style_source
-(flag, front matter, project or default), plus
+(flag, front matter, project or default),
+.B voice
+(plain or own) and
+.B voice_source
+(as
+.BR style_source ),
+and
+.B conventions
+(the named conventions that are set, such as {"serial_comma": "always"}),
+present only when one is set, plus
 \fBdetected\fR ({"uk": \fIn\fR, "us": \fIm\fR})
 when the note's spelling was counted, and
 .B variety_conversion
@@ -891,12 +994,15 @@ and
 is not carried over.
 .SH SETTINGS
 .B \-\-settings
-prints each file's target and style guide, and where each came from,
-without running any pass, for example
+prints each file's target, style guide and voice, and where each came from,
+without running any pass. A named convention that is set follows the voice
+(for example
+.BR "serial_comma always" ).
+For example
 .PP
 .RS
 .nf
-essay.md: uk (detected), oxford (default for uk)
+essay.md: uk (detected), oxford (default for uk), voice plain (default)
 .fi
 .RE
 .PP
