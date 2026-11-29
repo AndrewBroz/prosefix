@@ -25,7 +25,7 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.4.0** (2026-11-28) lets `--decide` keep a change the user undid and forget earlier decisions, marked "0.4.0" below. It supports [revision sessions](../../../../obsidian-prosefix/docs/superpowers/specs/2026-11-28-revision-sessions.md): a change the user undid stays undone, and undoing a run forgets the decisions made in it.
 
-**0.5.0** (next release; Andrew sets the number) adds `prosefix --settings --json` and the `guide` and `style_source` settings. It also adds voice and named conventions, and it changes how settings files combine. Each is marked "0.5.0" below.
+**0.5.0** (2026-11-28) adds `prosefix --settings --json` and the `guide` and `style_source` settings. It also adds voice and named conventions, and it changes how settings files combine. Each is marked "0.5.0" below.
 
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 

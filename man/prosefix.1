@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.4.0" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.5.0" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -469,7 +469,7 @@ The model endpoint is never a project setting; it comes only from the flags,
 the environment and the user's config files, so a cloned site cannot direct
 your key elsewhere.
 .SS Layered files
-(0.5.0, next release.) Every settings file from the note's folder up to the
+(New in 0.5.0.) Every settings file from the note's folder up to the
 topmost one applies. The nearer file wins key by key. A value is replaced, not
 merged, so a folder's
 .B skip
@@ -552,7 +552,7 @@ and the project's
 and
 .BR accept_file .
 .SH VOICE
-(0.5.0, next release.) Some choices are taste, not error: the serial comma, a
+(New in 0.5.0.) Some choices are taste, not error: the serial comma, a
 comma or full stop at a closing quote, numbers spelled out, compound forms
 (e\-mail, email) and optional commas.
 .B voice
@@ -686,7 +686,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.4.0",
+{"schema": 1, "prosefix": "0.5.0",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",
