@@ -183,13 +183,13 @@ A named convention settles one matter for good. It overrides the style guide's r
 | `quote_punctuation` | `inside`, `logical` | `--quote-punctuation` |
 | `numbers` | `words`, `numerals` | `--numbers` |
 | `characters` | `typographic`, `keyboard` | `--characters` |
-| `uk_endings` | `ise`, `ize` | `--uk-endings` |
+| `uk_spelling` | `ise`, `oxford` | `--uk-spelling` |
 
 `numbers = "words"` spells out numbers below the guide's threshold (below 10 when the guide has none). `numerals` leaves numerals as written. Nothing turns words into numerals. New in 0.5.0.
 
 `characters = "keyboard"` writes quotes, apostrophes and dashes as typed on a keyboard, for a note whose presentation layer converts them (Pandoc, kramdown, Hugo). Quotes and apostrophes are straight, an en dash is `--` and an em dash is `---`. The variety's primary quotes and the guide's dash still apply: single quotes and a spaced `--` for Oxford, double quotes and an unspaced `---` for Chicago. The default is `typographic`. New in 0.7.0; 0.6.0 called it `quote_marks` (`curly`, `straight`), and that name and `--quote-marks` still work.
 
-`uk_endings = "ize"` keeps -ize and -yse spellings in UK English (realize, organization), as Oxford spelling does; the default `ise` writes realise and organisation, whatever the guide. It has no effect on US English. New in 0.7.0.
+`uk_spelling = "oxford"` uses Oxford spelling in UK English: -ize where the ending comes from the Greek suffix (realize, organization), but -yse (analyse, paralyse) and the words whose -ise isn't that suffix (advertise, exercise, surprise, supervise). The words come from VarCon's list of Oxford spellings, not from a rule on endings. The default, `ise`, writes realise and organisation, whatever the guide. It has no effect on US English. New in 0.7.0.
 
 ## JSON
 
@@ -240,7 +240,7 @@ Known limits: an answer to a proofix compound question applies to every occurren
 ## Release notes: 0.7.0
 
 - A hyphen with a space on each side between words ("word - word") becomes the guide's dash, as `--` already did. A hyphen between digits, at a line start or end, or in code or math is left alone.
-- `uk_endings` is a new convention: `ize` keeps -ize spellings in UK English (Oxford spelling).
+- `uk_spelling` is a new convention: `oxford` uses Oxford spelling in UK English (realize, but analyse and advertise).
 - `characters` replaces `quote_marks`. `keyboard` writes dashes as typed too: `--` for an en dash and `---` for an em dash. The old name and `--quote-marks` still work. See [Voice and conventions](#voice-and-conventions).
 
 ## Release notes: 0.6.0

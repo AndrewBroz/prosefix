@@ -26,7 +26,7 @@ VOICES = ("plain", "own")
 # The named conventions: each overrides the style guide's rule for one matter of taste.
 CONVENTIONS = {"serial_comma": ("always", "never"), "quote_punctuation": ("inside", "logical"),
                "numbers": ("words", "numerals"), "characters": ("typographic", "keyboard"),
-               "uk_endings": ("ise", "ize")}
+               "uk_spelling": ("ise", "oxford")}
 # Conventions under their old names, still read: 0.6.0 called characters quote_marks.
 RENAMED = {"quote_marks": ("characters", {"curly": "typographic", "straight": "keyboard"})}
 _CHOICES = {"target": ("us", "uk"), "voice": VOICES, **CONVENTIONS}
