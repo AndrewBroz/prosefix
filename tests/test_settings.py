@@ -211,3 +211,149 @@ def test_guide_and_where_the_style_came_from(tmp_path):
         "ap", "front matter")
     flagged = resolve(tmp_path / "n.md", fm, {"style": "chicago"}, p)
     assert (flagged.guide, flagged.style_source) == ("chicago", "flag")
+
+
+def test_voice_and_conventions_default_to_plain_and_none(tmp_path):
+    s = resolve(tmp_path / "n.md", "Text.\n", {}, proj(tmp_path, ""))
+    assert (s.voice, s.voice_source, s.conventions) == ("plain", "default", {})
+
+
+def test_voice_and_conventions_from_each_layer(tmp_path):
+    proj(tmp_path, 'voice = "own"\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('voice = "plain"\nserial_comma = "always"\n')
+    s = resolve(sub / "n.md", "Text.\n", {}, find_project(sub / "n.md"))
+    assert (s.voice, s.voice_source, s.conventions) == ("plain", "project", {"serial_comma": "always"})
+    s = resolve(tmp_path / "n.md", "---\nprosefix: {voice: plain}\n---\nText.\n", {},
+                find_project(tmp_path / "n.md"))
+    assert (s.voice, s.voice_source) == ("plain", "front matter")
+    s = resolve(tmp_path / "n.md", "---\nprosefix: {voice: plain, numbers: words}\n---\nText.\n",
+                {"voice": "own", "quote_punctuation": "logical"}, find_project(tmp_path / "n.md"))
+    assert (s.voice, s.voice_source) == ("own", "flag")
+    assert s.conventions == {"numbers": "words", "quote_punctuation": "logical"}
+
+
+def test_nested_settings_files_layer_nearest_wins_key_by_key(tmp_path):
+    proj(tmp_path, 'target = "uk"\nstyle = "oxford"\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('style = "chicago"\n')
+    p = find_project(sub / "n.md")
+    assert (p.root, p.source) == (tmp_path, sub / "prosefix.toml")
+    s = resolve(sub / "n.md", "Text.\n", {}, p)
+    assert (s.target, s.style, s.project) == ("uk", "chicago", sub / "prosefix.toml")
+    assert s.cache == tmp_path / ".prosefix" / "cache.json"         # the topmost file's root
+
+
+def test_a_folder_file_replaces_the_vaults_skip(tmp_path):
+    proj(tmp_path, 'skip = ["commas", "numbers"]\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('skip = ["compounds"]\n')
+    s = resolve(sub / "n.md", "Text.\n", {}, find_project(sub / "n.md"))
+    assert s.skip == frozenset({"compounds"})                       # lists are replaced, not merged
+
+
+def test_only_the_top_file_sets_the_cache(tmp_path):
+    proj(tmp_path, 'cache = "c/cache.json"\n')
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "prosefix.toml").write_text('cache = "mine.json"\n')
+    find_project.cache_clear()
+    with pytest.raises(SettingsError, match=r"docs/prosefix.toml: only the topmost settings file"):
+        find_project(sub / "n.md")
+    (sub / "prosefix.toml").write_text("")
+    find_project.cache_clear()
+    s = resolve(sub / "n.md", "x\n", {}, find_project(sub / "n.md"))
+    assert s.cache == tmp_path / "c" / "cache.json"
+
+
+def test_accept_file_resolves_against_the_folder_of_its_file(tmp_path):
+    proj(tmp_path, "")
+    sub = tmp_path / "docs"
+    sub.mkdir()
+    (sub / "terms.txt").write_text("Kubernetes\n")
+    (sub / "prosefix.toml").write_text('accept_file = "terms.txt"\n')
+    s = resolve(sub / "n.md", "x\n", {}, find_project(sub / "n.md"))
+    assert s.accept == ("Kubernetes",)
+
+
+def test_a_folder_accept_file_may_not_leave_the_project(tmp_path):
+    root = tmp_path / "vault"
+    sub = root / "docs"
+    sub.mkdir(parents=True)
+    (tmp_path / "terms.txt").write_text("a\n")
+    (root / "prosefix.toml").write_text("")
+    (sub / "prosefix.toml").write_text('accept_file = "../../terms.txt"\n')
+    find_project.cache_clear()
+    with pytest.raises(SettingsError, match=r"docs/prosefix.toml: accept_file must be a path inside"):
+        resolve(sub / "n.md", "x\n", {}, find_project(sub / "n.md"))
+
+
+@pytest.mark.parametrize("key, good", [("voice", "plain, own"), ("serial_comma", "always, never"),
+                                       ("quote_punctuation", "inside, logical"),
+                                       ("numbers", "words, numerals")])
+@pytest.mark.parametrize("where", ["front matter", "file"])
+def test_an_unknown_voice_or_convention_is_an_error(tmp_path, where, key, good):
+    message = rf"{key} has unknown value 'nope' \(known: {good}\)"
+    if where == "file":
+        (tmp_path / "prosefix.toml").write_text(f'{key} = "nope"\n')
+        find_project.cache_clear()
+        with pytest.raises(SettingsError, match=message):
+            find_project(tmp_path / "n.md")
+    else:
+        with pytest.raises(SettingsError, match=message):
+            resolve(tmp_path / "n.md", f"---\nprosefix: {{{key}: nope}}\n---\nx\n", {}, proj(tmp_path, ""))
+
+
+@pytest.mark.parametrize("marker", [".obsidian", ".git", ".hg", ".git file"])
+def test_a_vault_or_repository_stops_the_walk(tmp_path, marker):
+    (tmp_path / "prosefix.toml").write_text('target = "uk"\ncache = "c.json"\n')     # a stray parent file
+    vault = tmp_path / "vault"
+    if marker == ".git file":                       # a worktree or submodule
+        vault.mkdir()
+        (vault / ".git").write_text("gitdir: /elsewhere\n")
+    else:
+        (vault / marker).mkdir(parents=True)
+    (vault / "prosefix.toml").write_text('voice = "own"\n')
+    (vault / "notes").mkdir()
+    find_project.cache_clear()
+    p = find_project(vault / "notes" / "n.md")
+    assert (p.root, p.source, p.values) == (vault, vault / "prosefix.toml", {"voice": "own"})
+    s = resolve(vault / "notes" / "n.md", "Plain words only.\n", {}, p)
+    assert (s.target_source, s.voice, s.cache) == ("default", "own", vault / ".prosefix" / "cache.json")
+
+
+def test_a_repository_root_is_the_boundary_over_a_vault_inside_it(tmp_path):
+    # Quartz: the repository holds the settings, the vault is its content/ folder
+    (tmp_path / "prosefix.toml").write_text('target = "us"\n')     # above the repository
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "prosefix.toml").write_text('target = "uk"\n')
+    (repo / "content" / ".obsidian").mkdir(parents=True)
+    find_project.cache_clear()
+    p = find_project(repo / "content" / "n.md")
+    assert (p.root, p.source, p.values) == (repo, repo / "prosefix.toml", {"target": "uk"})
+
+
+def test_a_file_above_a_plain_vault_is_ignored(tmp_path):
+    (tmp_path / "prosefix.toml").write_text('target = "uk"\n')
+    vault = tmp_path / "vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    find_project.cache_clear()
+    p = find_project(vault / "n.md")
+    assert (p.root, p.source, p.values) == (None, None, {})
+
+
+def test_a_linked_cache_names_the_file_that_set_cache(tmp_path):
+    root = tmp_path / "proj"
+    (root / "docs").mkdir(parents=True)
+    (tmp_path / "out.json").write_text("{}")
+    (root / "c").mkdir()
+    (root / "c" / "commas.json").symlink_to(tmp_path / "out.json")      # written beside the cache
+    (root / "prosefix.toml").write_text('cache = "c/cache.json"\n')
+    (root / "docs" / "prosefix.toml").write_text('target = "uk"\n')
+    find_project.cache_clear()
+    with pytest.raises(SettingsError, match=r"proj/prosefix.toml: cache file .*commas.json"):
+        resolve(root / "docs" / "n.md", "x\n", {}, find_project(root / "docs" / "n.md"))

@@ -123,7 +123,7 @@ Commit `.prosefix/` so CI replays your decisions: `--llm cached` applies decisio
 
 ## Settings
 
-prosefix looks upward from each file for `prosefix.toml`, `.prosefix.toml`, or `[tool.prosefix]` in `pyproject.toml`:
+prosefix looks upward from each file for `prosefix.toml`, `.prosefix.toml`, or `[tool.prosefix]` in `pyproject.toml`. Every file it finds applies, and the nearest wins key by key (see [Release notes](#release-notes-050-next-release)):
 
 ```toml
 target = "uk"                    # "us" or "uk"
@@ -134,6 +134,8 @@ exclude = ["drafts/**", "templates/**"]
 accept = ["Obsidian", "Zettelkasten"]
 accept_file = ".prosefix/accept.txt"
 cache = ".prosefix/cache.json"   # comma decisions go to commas.json beside it
+voice = "own"                    # "plain" (default) or "own"; see Voice and conventions
+serial_comma = "always"          # a named convention, optional
 ```
 
 `exclude` globs are relative to the settings file; `**` crosses directories, `*` and `?` do not, and a bare directory name does not exclude its contents (write `templates/**`). `cache` and `accept_file` must stay inside the project directory.
@@ -149,7 +151,7 @@ prosefix:
 ---
 ```
 
-or opt out with `prosefix: off`. Only `target`, `style`, `only` and `skip` are allowed there. Flags beat front matter, which beats the project file; when none of them sets a target, the note's own spelling decides (see [Which English](#which-english)).
+or opt out with `prosefix: off`. Only `target`, `style`, `only`, `skip`, `voice` and the conventions are allowed there. Flags beat front matter, which beats the project file; when none of them sets a target, the note's own spelling decides (see [Which English](#which-english)).
 
 The tiers are `variety`, `guide`, `ambiguous`, `numbers`, `serial-comma`, `abbreviations`, `punctuation` (style) and `hygiene`, `mechanical`, `basics`, `typos`, `adjudicated`, `capitals`, `confusables`, `compounds`, `commas` (proof).
 
@@ -157,9 +159,35 @@ The tiers are `variety`, `guide`, `ambiguous`, `numbers`, `serial-comma`, `abbre
 
 `confusables` is on by default. It asks the model about its/it's, their/there/they're, your/you're, whose/who's and then/than wherever the neighbouring words leave doubt: "given that it's grading is all automated" becomes "its grading", and "Their going home" becomes "They're going home". An occurrence the neighbours make clearly right ("it's a", "its own", "there is", "more than") isn't asked about. Without a model it does nothing, since most occurrences are right. Turn it off with `--skip confusables`, `skip = ["confusables"]` or `skip: [confusables]` in a note's front matter.
 
+## Voice and conventions
+
+Some choices are taste, not error: the serial comma, a comma or full stop at a closing quote, numbers spelled out, compound forms (e-mail, email) and optional commas. `voice` says what to do with them.
+
+- `plain` (the default) is for technical and professional prose. prosefix applies its confident picks, and you can undo each one on review.
+- `own` is for prose with a voice of its own. Your text stands, and prosefix offers its pick as a question with a suggestion. It never removes a comma you wrote unless you answer yes. Each comma is its own question, so you can take one and refuse another in the same sentence. A comma that is plainly required is still applied.
+
+Set it in a note's front matter, in a settings file, or with a flag:
+
+```yaml
+---
+prosefix: {voice: own, serial_comma: always}
+---
+```
+
+A named convention settles one matter for good. It overrides the style guide's rule, is never offered as a question, and the model only judges its exceptions.
+
+| setting | values | flag |
+|---|---|---|
+| `voice` | `plain` (default), `own` | `--voice` |
+| `serial_comma` | `always`, `never` | `--serial-comma` |
+| `quote_punctuation` | `inside`, `logical` | `--quote-punctuation` |
+| `numbers` | `words`, `numerals` | `--numbers` |
+
+`numbers = "words"` spells out numbers below the guide's threshold (below 10 when the guide has none). `numerals` leaves numerals as written. Nothing turns words into numerals. This is 0.5.0 (next release).
+
 ## JSON
 
-`prosefix --json` prints one document, `"schema": 1`, for editors and plugins. It holds the endpoint, the capabilities skipped and an entry for each file. Each entry has the file's status, settings, `input_sha256`, a list of changes (`id`, `pass`, `check`, `start`, `end`, `line`, `before`, `after`, `reason`, `decided_by`, `confidence`, `depends_on`), review items and the full output. The settings include `target_source`, one of `flag`, `front matter`, `lang`, `project`, `detected` or `default`, and `guide`, the style guide in use (`style` when set, else the target's default), with `style_source`: `flag`, `front matter`, `project` or `default`. They include `detected` word counts when detection ran, and `"variety_conversion": false` when no clear variety meant the variety spellings were left alone. `input_sha256` is the SHA-256 of the input as UTF-8, so a plugin can tell whether the note changed after the run. Change offsets are UTF-16 code units into the whole input file; `line` is 1-based. A change that lists `depends_on` supersedes the changes it names. No change has `before` equal to `after`: a change a later run undid (a comma put in, then taken out) isn't listed. `decided_by` is `rule`, `model`, `cache` or `user`; `user` marks a change made from your answer. A file with `"status": "error"` has only `path`, `status`, `reason` and `settings`.
+`prosefix --json` prints one document, `"schema": 1`, for editors and plugins. It holds the endpoint, the capabilities skipped and an entry for each file. Each entry has the file's status, settings, `input_sha256`, a list of changes (`id`, `pass`, `check`, `start`, `end`, `line`, `before`, `after`, `reason`, `decided_by`, `confidence`, `depends_on`), review items and the full output. The settings include `target_source`, one of `flag`, `front matter`, `lang`, `project`, `detected` or `default`, and `guide`, the style guide in use (`style` when set, else the target's default), with `style_source`: `flag`, `front matter`, `project` or `default`. They also include `voice` (`plain` or `own`) with `voice_source` (the same four values), and `conventions` when any is set. They include `detected` word counts when detection ran, and `"variety_conversion": false` when no clear variety meant the variety spellings were left alone. `input_sha256` is the SHA-256 of the input as UTF-8, so a plugin can tell whether the note changed after the run. Change offsets are UTF-16 code units into the whole input file; `line` is 1-based. A change that lists `depends_on` supersedes the changes it names. No change has `before` equal to `after`: a change a later run undid (a comma put in, then taken out) isn't listed. `decided_by` is `rule`, `model`, `cache` or `user`; `user` marks a change made from your answer. A file with `"status": "error"` has only `path`, `status`, `reason` and `settings`.
 
 **Settled output.** prosefix runs again on its own output until a run changes nothing. So `output` is settled: a run on it reports `unchanged`, with the same questions and keys. The review items come from that last run. This happens in every mode, so an in-place write gives the same text as `output`.
 
@@ -191,9 +219,9 @@ One answer can change the sentence of another question in the same note, and so 
 
 **Keeping a change undone.** When you undo one change, `{"path": …, "keep": {"check": …, "before": …, "after": …, "start": …, "end": …}}` tells prosefix not to make it again. Copy `check`, `before` and `after` from the change; `start` and `end` are the UTF-16 span of `before` in the note now. Every later run leaves the text at that place as it is, found by its offsets or, if the note changed elsewhere, by the text around it. The keep covers that place in that note only. `{"path": …, "forget": key}` removes an answer or a keep by its key, as `keys` gave it; the note itself is not changed.
 
-Known limits: an answer to a proofix compound question applies to every occurrence of that form. An answer whose edit overlaps a stylefix edit loses to it and is dropped without notice. An answer without `word` and `options` is not carried over.
+Known limits: an answer to a proofix compound question applies to every occurrence of that form. An answer whose edit overlaps a stylefix edit loses to it and is dropped without notice. An answer without `word` and `options` is not carried over. An answer to a comma question, or to a question about moving a comma or full stop inside a closing quote, applies only under `voice: own`. Under `plain`, the comma tier applies the model's edits and stylefix moves the mark inside. A keep applies under either voice. An answer to a comma question doesn't apply under `--llm none`, since the comma tier has no results without its cache. After a note switches to `own`, the comma tier asks the model again about each sentence where a comma question can arise, because `own` has its own comma cache. Under `--llm cached` right after the switch, it offers no comma questions until a run with a model.
 
-**Settings without a run.** `prosefix --settings PATH…` prints each file's target and style guide, and where each came from, without running any pass: `essay.md: uk (detected), oxford (default for uk)`. It takes the same paths, excludes and flags as a run, and looks for no model, so it is quick on a folder. With `--json` it prints one document, `{"schema": 1, "prosefix": …, "files": [...]}`; each file has `path`, `status` (`ok`, `skipped` or `error`), `reason` and `settings`.
+**Settings without a run.** `prosefix --settings PATH…` prints each file's target and style guide, and where each came from, without running any pass: `essay.md: uk (detected), oxford (default for uk), voice plain (default)`, with each convention set added. It takes the same paths, excludes and flags as a run, and looks for no model, so it is quick on a folder. With `--json` it prints one document, `{"schema": 1, "prosefix": …, "files": [...]}`; each file has `path`, `status` (`ok`, `skipped` or `error`), `reason` and `settings`.
 
 **Setup.** Three commands print one JSON object each, for a plugin's setup screen:
 
@@ -202,6 +230,17 @@ Known limits: an answer to a proofix compound question applies to every occurren
 - `prosefix --setup --url URL [--model NAME] [--thinking-switch] --json`: tests the endpoint and, only if the test passes, writes `~/.config/prosefix/config.toml` with mode 0600. It gives `ok`, `written`, `url`, `model` and `error`, and exits 1 when nothing was written.
 
 `--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the configured endpoint's uses its key, timeout and thinking switch, so a change of model keeps them. The configured endpoint is the one a plain run uses: from prosefix's config file, adjudicate's (`~/.config/adjudicate/config.toml`) or the `PROSEFIX_LLM_*` and `ADJUDICATE_LLM_*` variables. `--setup` writes a key that came from a variable as `api_key_env` naming it, never as its value. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
+
+## Release notes: 0.5.0 (next release)
+
+- Voice and the conventions are new; see [Voice and conventions](#voice-and-conventions).
+- Settings files now layer. Every settings file from the note's folder up to the topmost applies, and the nearest wins key by key. A value is replaced, not merged, so a folder's `skip` replaces the vault's. Before, the nearest file replaced all the others.
+- The topmost file is the project. A nested project's notes now use the topmost file's cache, so a per-subfolder `.prosefix/cache.json` stops being used.
+- Only the topmost file may set `cache`. Another file that sets it is a settings error.
+- A folder file's `exclude` and `accept_file` are relative to its own folder.
+- The layering stops at a boundary, which it includes. The boundary is the nearest repository root at or above the note's folder: a folder holding `.git` (a file or a directory) or `.hg`. When there is none, it is the nearest folder holding `.obsidian`. When there is neither, it is the filesystem root. So a vault inside a repository, such as Quartz's `content/`, takes the repository's settings file, and a settings file above a plain vault doesn't apply.
+- Every settings file between the note and the boundary is now read. A malformed file in a parent folder, or an older file there with a key this version doesn't know, is now an error for the notes below it.
+- `prosefix --settings` and the JSON `settings` report `voice`, `voice_source` and any conventions set.
 
 ## License
 

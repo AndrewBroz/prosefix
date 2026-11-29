@@ -63,6 +63,19 @@ def test_directory_walk_skips_hidden_and_excluded(tmp_path):
     assert changed == ["a.md", "sub/b.markdown"]
 
 
+def test_a_folder_files_exclude_is_relative_to_its_folder(tmp_path):
+    (tmp_path / "prosefix.toml").write_text("")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "prosefix.toml").write_text('exclude = ["drafts/**"]\n')
+    for rel in ["drafts/a.md", "docs/drafts/b.md", "docs/c.md"]:
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(DOC)
+    main([str(tmp_path), "--llm", "none", "-q"])
+    changed = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.md") if p.read_text() != DOC)
+    assert changed == ["docs/c.md", "drafts/a.md"]
+
+
 def test_json_document(note, capsys):
     assert main([str(note), "--json", "--llm", "none"]) == 0
     doc = json.loads(capsys.readouterr().out)
@@ -820,7 +833,36 @@ def test_settings_in_a_terminal(tmp_path, capsys):
     (tmp_path / "uk.md").write_text("The colour of the programme in the centre.\n")
     assert main(["--settings", str(tmp_path / "uk.md")]) == 0
     out = capsys.readouterr().out
-    assert out == f"{tmp_path / 'uk.md'}: uk (detected), oxford (default for uk)\n"
+    assert out == f"{tmp_path / 'uk.md'}: uk (detected), oxford (default for uk), voice plain (default)\n"
+
+
+def test_settings_in_a_terminal_show_the_voice_and_conventions(tmp_path, capsys):
+    (tmp_path / "prosefix.toml").write_text('serial_comma = "never"\n')
+    (tmp_path / "essay.md").write_text("---\nprosefix: {voice: own}\n---\n"
+                                       "The colour of the programme in the centre.\n")
+    assert main(["--settings", str(tmp_path / "essay.md")]) == 0
+    assert capsys.readouterr().out == (f"{tmp_path / 'essay.md'}: uk (detected), oxford (default for uk), "
+                                       "voice own (front matter), serial_comma never\n")
+
+
+def test_settings_json_reports_voice_and_conventions(tmp_path, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    (tmp_path / "n.md").write_text("Text.\n")
+    assert main(["--settings", "--json", str(tmp_path / "n.md")]) == 0
+    s = json.loads(capsys.readouterr().out)["files"][0]["settings"]
+    assert set(s) == {"target", "style", "only", "skip", "target_source", "guide", "style_source",
+                      "voice", "voice_source", "detected"}
+    assert (s["voice"], s["voice_source"]) == ("plain", "default")
+    assert main(["--settings", "--json", "--voice", "own", "--numbers", "numerals",
+                 str(tmp_path / "n.md")]) == 0
+    s = json.loads(capsys.readouterr().out)["files"][0]["settings"]
+    assert (s["voice"], s["voice_source"], s["conventions"]) == ("own", "flag", {"numbers": "numerals"})
+
+
+def test_an_unknown_voice_flag_is_a_usage_error(tmp_path, capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--settings", "--voice", "nope", str(tmp_path)])
+    assert e.value.code == 2 and "invalid choice: 'nope'" in capsys.readouterr().err
 
 
 def test_json_settings_name_the_guide(tmp_path, capsys):

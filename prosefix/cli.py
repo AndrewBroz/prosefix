@@ -19,7 +19,7 @@ from adjudicate import Cache, ConfigError, Skipped, check_endpoint, resolve_endp
 from stylefix import styleguides
 
 from . import __version__, config, engine, jsonout, tools
-from .settings import PASSES, TIERS, Settings, SettingsError, cache_path, find_project, resolve
+from .settings import CONVENTIONS, PASSES, TIERS, VOICES, Settings, SettingsError, cache_path, find_project, resolve
 
 SKIP_DIRS = {".git", ".obsidian", "node_modules"}
 EXTS = {".md", ".markdown"}
@@ -67,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="print one JSON object per file as each finishes, then a summary line; "
                         "write nothing")
     p.add_argument("--settings", action="store_true",
-                   help="print each file's target and style guide, and where each came from; "
+                   help="print each file's target, style guide and voice, and where each came from; "
                         "runs no passes and writes nothing (with --json: one JSON document)")
     p.add_argument("--decide", action="store_true",
                    help="record answers to questions, read as JSON on stdin; prints JSON")
@@ -76,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="English variety (default: detected from each note's spelling; us if none)")
     p.add_argument("--style", metavar="GUIDE", choices=styleguides.choices(),
                    help="style guide, as stylefix --style: " + ", ".join(styleguides.choices()))
+    p.add_argument("--voice", choices=VOICES,
+                   help="plain: apply matters of taste; own: offer them as questions (default: plain)")
+    for name, choices in CONVENTIONS.items():
+        p.add_argument("--" + name.replace("_", "-"), choices=choices,
+                       help="named convention; overrides the style guide's rule")
     p.add_argument("--only", choices=PASSES, help="run one pass only")
     p.add_argument("--skip", metavar="TIER,...", help="tiers to skip: " + ", ".join(TIERS))
     p.add_argument("--llm", choices=["auto", "ollama", "none", "cached"], default="auto",
@@ -107,7 +112,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def excluded(rel: str, patterns) -> bool:
-    """rel: posix path relative to the project root. `**` crosses directories; `*` and `?` do not."""
+    """rel: posix path relative to the folder of the settings file that set the patterns.
+    `**` crosses directories; `*` and `?` do not."""
     for pat in patterns:
         rx = _glob_regex(pat)
         if rx.match(rel):
@@ -167,14 +173,14 @@ def _is_excluded(p: Path) -> bool:
         project = find_project(p)
     except SettingsError:
         return False                       # the job reports it
-    if project.root is None:
+    if "exclude" not in project.values:
         return False
+    base = project.origins["exclude"].parent           # patterns are relative to their file's folder
     try:
-        settings_exclude = project.values.get("exclude", ())
-        rel = p.resolve().relative_to(project.root.resolve()).as_posix()
+        rel = p.resolve().relative_to(base.resolve()).as_posix()
     except ValueError:
         return False
-    return excluded(rel, tuple(settings_exclude))
+    return excluded(rel, tuple(project.values["exclude"]))
 
 
 class ChangedDuringRun(Exception):
@@ -437,7 +443,9 @@ def _print_settings(resolved: list, as_json: bool) -> int:
             continue
         s = e["settings"]
         where = "default for " + s["target"] if s["style_source"] == "default" else s["style_source"]
-        print(f"{e['path']}: {s['target']} ({s['target_source']}), {s['guide']} ({where})"
+        print(f"{e['path']}: {s['target']} ({s['target_source']}), {s['guide']} ({where}), "
+              f"voice {s['voice']} ({s['voice_source']})"
+              + "".join(f", {k} {v}" for k, v in s.get("conventions", {}).items())
               + (" \u00b7 prosefix: off" if e["status"] == "skipped" else ""))
     return 2 if failed else 0
 
@@ -502,7 +510,8 @@ def _main(argv=None) -> int:
     unknown = [s for s in skip_list if s not in TIERS]
     if unknown:
         parser.error(f"unknown tier(s) in --skip: {', '.join(unknown)} (known: {', '.join(TIERS)})")
-    flags = {"target": args.target, "style": args.style,
+    flags = {"target": args.target, "style": args.style, "voice": args.voice,
+             **{name: getattr(args, name) for name in CONVENTIONS},
              "only": (args.only,) if args.only else None, "skip": skip_list or None}
 
     failed = False
