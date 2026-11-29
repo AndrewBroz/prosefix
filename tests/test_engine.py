@@ -683,8 +683,8 @@ def test_a_convention_the_guide_already_has_is_not_an_override():
     assert engine.guide_overrides(Settings(conventions={"serial_comma": "always", "numbers": "words"})) == {}
 
 
-def test_straight_quote_marks_override_the_guide_and_answer_no_question():
-    s = Settings(voice="own", conventions={"quote_marks": "straight"})
-    assert engine.guide_overrides(s) == {"quote_marks": "straight"}
+def test_keyboard_characters_override_the_guide_and_answer_no_question():
+    s = Settings(voice="own", conventions={"characters": "keyboard"})
+    assert engine.guide_overrides(s) == {"characters": "keyboard"}
     assert engine.offer_for(s)[0] == frozenset({"serial-comma", "punctuation", "numbers"})
-    assert engine.guide_overrides(Settings(conventions={"quote_marks": "curly"})) == {}
+    assert engine.guide_overrides(Settings(conventions={"characters": "typographic"})) == {}

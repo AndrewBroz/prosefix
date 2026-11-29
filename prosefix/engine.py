@@ -606,7 +606,7 @@ def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> lis
 
 
 # What each named convention takes out of the offer: the question it already answers.
-# quote_marks answers none: curling quotes is never a question.
+# characters and uk_endings answer none: neither is ever a question.
 _ANSWERED = {"serial_comma": "serial-comma", "quote_punctuation": "punctuation", "numbers": "numbers"}
 
 
@@ -630,8 +630,8 @@ def guide_overrides(settings: Settings) -> dict:
         wanted["serial_comma"] = {"always": "require", "never": "omit"}[c["serial_comma"]]
     if "quote_punctuation" in c:
         wanted["quote_punctuation"] = c["quote_punctuation"]
-    if "quote_marks" in c:
-        wanted["quote_marks"] = c["quote_marks"]
+    if "characters" in c:
+        wanted["characters"] = c["characters"]
     if c.get("numbers") == "numerals":
         wanted["spell_out_below"] = None
     elif c.get("numbers") == "words" and guide.spell_out_below is None:
@@ -655,11 +655,13 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
         style_skip |= VARIETY_TIERS
     style_offer, proof_offer = offer_for(settings)
     overrides = guide_overrides(settings)
+    # UK English uses -ise in every guide unless the note asks for -ize (realize, organization).
+    ize = settings.conventions.get("uk_endings") == "ize"
     style_opts = style.Options(target=settings.target, style=settings.style,
                                accept=style_accept, parallel=parallel, skip=style_skip,
                                require_vale=False, replay_cache=replay,
                                variety_conventions=settings.variety_conversion,
-                               offer=style_offer, guide_overrides=overrides)
+                               offer=style_offer, guide_overrides=overrides, oxford_ize=ize)
     middle, first = body, []
     stages: list[tuple[str, list[Change]]] = []
     if "style" in settings.only:
@@ -673,7 +675,7 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
                                    style=settings.style or "none", parallel=parallel,
                                    skip=settings.skip & frozenset(PROOF_TIERS),
                                    replay_cache=replay, offer=proof_offer,
-                                   oxford_ize=False)      # uk means -ise in every guide
+                                   oxford_ize=ize)
         server = lt.server(settings) if lt is not None else None
         try:
             r2 = proof.fix(middle, proof_opts, endpoint, caches.cache, caches.commas, lt_server=server)

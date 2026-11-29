@@ -19,7 +19,7 @@ from adjudicate import Cache, ConfigError, Skipped, check_endpoint, resolve_endp
 from stylefix import styleguides
 
 from . import __version__, config, engine, jsonout, tools
-from .settings import CONVENTIONS, PASSES, TIERS, VOICES, Settings, SettingsError, cache_path, find_project, resolve
+from .settings import CONVENTIONS, PASSES, RENAMED, TIERS, VOICES, Settings, SettingsError, cache_path, find_project, resolve
 
 SKIP_DIRS = {".git", ".obsidian", "node_modules"}
 EXTS = {".md", ".markdown"}
@@ -81,6 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name, choices in CONVENTIONS.items():
         p.add_argument("--" + name.replace("_", "-"), choices=choices,
                        help="named convention; overrides the style guide's rule")
+    for old, (_, values) in RENAMED.items():
+        p.add_argument("--" + old.replace("_", "-"), choices=tuple(values), help=argparse.SUPPRESS)
     p.add_argument("--only", choices=PASSES, help="run one pass only")
     p.add_argument("--skip", metavar="TIER,...", help="tiers to skip: " + ", ".join(TIERS))
     p.add_argument("--llm", choices=["auto", "ollama", "none", "cached"], default="auto",
@@ -512,6 +514,8 @@ def _main(argv=None) -> int:
         parser.error(f"unknown tier(s) in --skip: {', '.join(unknown)} (known: {', '.join(TIERS)})")
     flags = {"target": args.target, "style": args.style, "voice": args.voice,
              **{name: getattr(args, name) for name in CONVENTIONS},
+             **{new: values[getattr(args, old)] for old, (new, values) in RENAMED.items()
+                if getattr(args, old) and not getattr(args, new)},
              "only": (args.only,) if args.only else None, "skip": skip_list or None}
 
     failed = False
