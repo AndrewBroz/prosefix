@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.5.0" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.6.0" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -431,6 +431,7 @@ voice	"plain" or "own"	matters of taste (default plain)
 serial_comma	"always" or "never"	named convention
 quote_punctuation	"inside" or "logical"	named convention
 numbers	"words" or "numerals"	named convention
+quote_marks	"curly" or "straight"	named convention
 exclude	list of globs	files skipped in directory walks
 accept	list of strings	words and phrases never changed
 accept_file	string	file of accept entries, one per line
@@ -527,9 +528,10 @@ The mapping may hold only
 .B voice
 and the named conventions
 .BR serial_comma ,
-.B quote_punctuation
+.BR quote_punctuation ,
+.B numbers
 and
-.BR numbers .
+.BR quote_marks .
 Without
 .BR prosefix.target ,
 a
@@ -577,6 +579,7 @@ l l l.
 serial_comma	always, never	\-\-serial\-comma
 quote_punctuation	inside, logical	\-\-quote\-punctuation
 numbers	words, numerals	\-\-numbers
+quote_marks	curly, straight	\-\-quote\-marks
 .TE
 .PP
 Set them in front matter, in a settings file or with the flags above. A flag
@@ -686,7 +689,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.5.0",
+{"schema": 1, "prosefix": "0.6.0",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",

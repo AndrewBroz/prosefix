@@ -606,6 +606,7 @@ def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> lis
 
 
 # What each named convention takes out of the offer: the question it already answers.
+# quote_marks answers none: curling quotes is never a question.
 _ANSWERED = {"serial_comma": "serial-comma", "quote_punctuation": "punctuation", "numbers": "numbers"}
 
 
@@ -615,7 +616,7 @@ def offer_for(settings: Settings) -> tuple[frozenset[str], frozenset[str]]:
     has settled."""
     if settings.voice != "own":
         return frozenset(), frozenset()
-    settled = {_ANSWERED[k] for k in settings.conventions}
+    settled = {_ANSWERED[k] for k in settings.conventions if k in _ANSWERED}
     return frozenset({"serial-comma", "punctuation", "numbers"}) - settled, frozenset({"compounds", "commas"})
 
 
@@ -629,6 +630,8 @@ def guide_overrides(settings: Settings) -> dict:
         wanted["serial_comma"] = {"always": "require", "never": "omit"}[c["serial_comma"]]
     if "quote_punctuation" in c:
         wanted["quote_punctuation"] = c["quote_punctuation"]
+    if "quote_marks" in c:
+        wanted["quote_marks"] = c["quote_marks"]
     if c.get("numbers") == "numerals":
         wanted["spell_out_below"] = None
     elif c.get("numbers") == "words" and guide.spell_out_below is None:
