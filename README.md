@@ -182,11 +182,14 @@ A named convention settles one matter for good. It overrides the style guide's r
 | `serial_comma` | `always`, `never` | `--serial-comma` |
 | `quote_punctuation` | `inside`, `logical` | `--quote-punctuation` |
 | `numbers` | `words`, `numerals` | `--numbers` |
-| `quote_marks` | `curly`, `straight` | `--quote-marks` |
+| `characters` | `typographic`, `keyboard` | `--characters` |
+| `uk_endings` | `ise`, `ize` | `--uk-endings` |
 
 `numbers = "words"` spells out numbers below the guide's threshold (below 10 when the guide has none). `numerals` leaves numerals as written. Nothing turns words into numerals. New in 0.5.0.
 
-`quote_marks = "straight"` writes every quote and apostrophe straight, for a note whose presentation layer curls them. The variety's primary quotes still apply: single for UK, double for US. The default is `curly`. New in 0.6.0.
+`characters = "keyboard"` writes quotes, apostrophes and dashes as typed on a keyboard, for a note whose presentation layer converts them (Pandoc, kramdown, Hugo). Quotes and apostrophes are straight, an en dash is `--` and an em dash is `---`. The variety's primary quotes and the guide's dash still apply: single quotes and a spaced `--` for Oxford, double quotes and an unspaced `---` for Chicago. The default is `typographic`. New in 0.7.0; 0.6.0 called it `quote_marks` (`curly`, `straight`), and that name and `--quote-marks` still work.
+
+`uk_endings = "ize"` keeps -ize and -yse spellings in UK English (realize, organization), as Oxford spelling does; the default `ise` writes realise and organisation, whatever the guide. It has no effect on US English. New in 0.7.0.
 
 ## JSON
 
@@ -233,6 +236,12 @@ Known limits: an answer to a proofix compound question applies to every occurren
 - `prosefix --setup --url URL [--model NAME] [--thinking-switch] --json`: tests the endpoint and, only if the test passes, writes `~/.config/prosefix/config.toml` with mode 0600. It gives `ok`, `written`, `url`, `model` and `error`, and exits 1 when nothing was written.
 
 `--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the configured endpoint's uses its key, timeout and thinking switch, so a change of model keeps them. The configured endpoint is the one a plain run uses: from prosefix's config file, adjudicate's (`~/.config/adjudicate/config.toml`) or the `PROSEFIX_LLM_*` and `ADJUDICATE_LLM_*` variables. `--setup` writes a key that came from a variable as `api_key_env` naming it, never as its value. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
+
+## Release notes: 0.7.0
+
+- A hyphen with a space on each side between words ("word - word") becomes the guide's dash, as `--` already did. A hyphen between digits, at a line start or end, or in code or math is left alone.
+- `uk_endings` is a new convention: `ize` keeps -ize spellings in UK English (Oxford spelling).
+- `characters` replaces `quote_marks`. `keyboard` writes dashes as typed too: `--` for an en dash and `---` for an em dash. The old name and `--quote-marks` still work. See [Voice and conventions](#voice-and-conventions).
 
 ## Release notes: 0.6.0
 

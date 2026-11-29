@@ -431,7 +431,8 @@ voice	"plain" or "own"	matters of taste (default plain)
 serial_comma	"always" or "never"	named convention
 quote_punctuation	"inside" or "logical"	named convention
 numbers	"words" or "numerals"	named convention
-quote_marks	"curly" or "straight"	named convention
+characters	"typographic" or "keyboard"	named convention
+uk_endings	"ise" or "ize"	named convention
 exclude	list of globs	files skipped in directory walks
 accept	list of strings	words and phrases never changed
 accept_file	string	file of accept entries, one per line
@@ -529,9 +530,10 @@ The mapping may hold only
 and the named conventions
 .BR serial_comma ,
 .BR quote_punctuation ,
-.B numbers
+.BR numbers ,
+.B characters
 and
-.BR quote_marks .
+.BR uk_endings .
 Without
 .BR prosefix.target ,
 a
@@ -579,8 +581,27 @@ l l l.
 serial_comma	always, never	\-\-serial\-comma
 quote_punctuation	inside, logical	\-\-quote\-punctuation
 numbers	words, numerals	\-\-numbers
-quote_marks	curly, straight	\-\-quote\-marks
+characters	typographic, keyboard	\-\-characters
+uk_endings	ise, ize	\-\-uk\-endings
 .TE
+.PP
+.B characters keyboard
+writes quotes, apostrophes and dashes as typed, for a note whose presentation
+layer converts them: straight quotes,
+.B \-\-
+for an en dash and
+.B \-\-\-
+for an em dash. Its 0.6.0 name,
+.B quote_marks
+.RB ( curly ", " straight ),
+and
+.B \-\-quote\-marks
+still work.
+.B uk_endings ize
+keeps \-ize spellings in UK English (realize, organization), as Oxford
+spelling does; the default,
+.BR ise ,
+writes realise and organisation.
 .PP
 Set them in front matter, in a settings file or with the flags above. A flag
 beats front matter, which beats the settings files. The questions have the

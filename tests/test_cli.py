@@ -873,10 +873,40 @@ def test_json_settings_name_the_guide(tmp_path, capsys):
     assert (s["guide"], s["style_source"]) == ("chicago", "default")
 
 
+def test_keyboard_characters_from_front_matter(tmp_path, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    note = tmp_path / "n.md"
+    note.write_text("---\nprosefix: {characters: keyboard}\n---\n"
+                    "He said “it works” – pages 5-6 – and it's fine.\n")
+    assert main(["--llm", "none", "--only", "style", "--target", "us", str(note)]) == 0
+    assert note.read_text().endswith('He said "it works"---pages 5--6---and it\'s fine.\n')
+
+
+@pytest.mark.parametrize("flag", [["--characters", "keyboard"], ["--quote-marks", "straight"]])
+def test_keyboard_characters_flag_and_its_old_name(tmp_path, flag):
+    (tmp_path / "prosefix.toml").write_text("")
+    note = tmp_path / "n.md"
+    note.write_text("He said “it works” -- and it's fine.\n")
+    assert main(["--llm", "none", "--only", "style", "--target", "us", *flag, str(note)]) == 0
+    assert note.read_text() == 'He said "it works"---and it\'s fine.\n'
+
+
 def test_straight_quote_marks_from_front_matter(tmp_path, capsys):
+    # The convention's 0.6.0 name, still read.
     (tmp_path / "prosefix.toml").write_text("")
     note = tmp_path / "n.md"
     note.write_text("---\nprosefix: {quote_marks: straight}\n---\n"
                     "He said “it works” and it's fine.\n")
     assert main(["--llm", "none", "--only", "style", "--target", "us", str(note)]) == 0
     assert note.read_text().endswith('He said "it works" and it\'s fine.\n')
+
+
+def test_uk_endings_ize_keeps_oxford_spelling(tmp_path):
+    (tmp_path / "prosefix.toml").write_text("")
+    note = tmp_path / "n.md"
+    note.write_text("We will organize and realise it.\n")
+    assert main(["--llm", "none", "--only", "style", "--target", "uk", "--uk-endings", "ize", str(note)]) == 0
+    assert note.read_text() == "We will organize and realize it.\n"
+    note.write_text("We will organize and realise it.\n")
+    assert main(["--llm", "none", "--only", "style", "--target", "uk", str(note)]) == 0
+    assert note.read_text() == "We will organise and realise it.\n"

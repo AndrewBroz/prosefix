@@ -25,7 +25,10 @@ FRONT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---\r?\n", re.S)
 VOICES = ("plain", "own")
 # The named conventions: each overrides the style guide's rule for one matter of taste.
 CONVENTIONS = {"serial_comma": ("always", "never"), "quote_punctuation": ("inside", "logical"),
-               "numbers": ("words", "numerals"), "quote_marks": ("curly", "straight")}
+               "numbers": ("words", "numerals"), "characters": ("typographic", "keyboard"),
+               "uk_endings": ("ise", "ize")}
+# Conventions under their old names, still read: 0.6.0 called characters quote_marks.
+RENAMED = {"quote_marks": ("characters", {"curly": "typographic", "straight": "keyboard"})}
 _CHOICES = {"target": ("us", "uk"), "voice": VOICES, **CONVENTIONS}
 _LISTS = {"only": PASSES, "skip": TIERS, "exclude": None, "accept": None}
 _NOTE_KEYS = ("target", "style", "only", "skip", "voice", *CONVENTIONS)
@@ -80,6 +83,12 @@ class Settings:
 def _validate(table, where: str, allowed: tuple[str, ...]) -> dict:
     if not isinstance(table, dict):
         raise SettingsError(f"{where}: settings must be a table")
+    table = dict(table)
+    for old, (new, values) in RENAMED.items():
+        if old in table and old not in allowed:
+            if table[old] not in values:
+                raise SettingsError(f"{where}: {old} has unknown value {table[old]!r} (known: {', '.join(values)})")
+            table.setdefault(new, values[table.pop(old)])
     for k, v in table.items():
         if k not in allowed:
             raise SettingsError(f"{where}: unknown key '{k}' (known: {', '.join(allowed)})")
@@ -97,7 +106,7 @@ def _validate(table, where: str, allowed: tuple[str, ...]) -> dict:
             if bad:
                 raise SettingsError(f"{where}: {k} has unknown value '{bad[0]}' "
                                     f"(known: {', '.join(choices)})")
-    return dict(table)
+    return table
 
 
 def _guides() -> list[str]:
