@@ -901,6 +901,7 @@ def test_straight_quote_marks_from_front_matter(tmp_path, capsys):
     assert note.read_text().endswith('He said "it works" and it\'s fine.\n')
 
 
+@needs_vale    # stylefix's word list catches realise and analyze; Vale's rules catch advertize
 def test_uk_spelling_oxford_keeps_oxford_spelling(tmp_path):
     # Oxford spelling is a word list, not a swap of endings: -ize where the suffix is
     # Greek, but analyse and advertise keep their s.
