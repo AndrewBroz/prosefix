@@ -425,3 +425,24 @@ def test_a_keep_that_does_not_fit_the_note_is_refused(tmp_path, monkeypatch, cap
     p.write_text('He said "hi" today.\n')
     code, out = decide(monkeypatch, capsys, {"decisions": [{"path": str(p), "keep": keep}]})
     assert code == 2 and "error" in out and not (tmp_path / ".prosefix" / "cache.json").exists()
+
+
+def test_serial_comma_pick_in_the_own_voice_is_asked_then_answered(tmp_path, monkeypatch, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    p = tmp_path / "n.md"
+    p.write_text("We bought apples, pears and plums.\n")
+    flags = ("--target", "us", "--voice", "own")
+    [q] = questions(run_json(p, capsys, *flags, llm="none"))
+    cache = tmp_path / ".prosefix" / "cache.json"
+    cache.parent.mkdir()
+    cache.write_text(json.dumps({q["key"]: {"word": word(run_json(p, capsys, *flags, llm="none"), q),
+                                            "choice": q["options"][0], "confidence": 0.9,
+                                            "reason": "a list of three", "context": ""}}))
+    f = run_json(p, capsys, *flags)
+    [q] = questions(f)
+    assert q["suggestion"] == "We bought apples, pears, and plums"
+    assert f["output"] == "We bought apples, pears and plums.\n"          # asked, not applied
+    assert decide(monkeypatch, capsys, {"decisions": [answer(p, f, q, q["options"][0])]})[0] == 0
+    f = run_json(p, capsys, *flags)
+    assert f["output"] == "We bought apples, pears, and plums.\n"
+    assert questions(f) == []

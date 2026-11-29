@@ -605,6 +605,37 @@ def compose_stages(original: str, stages: list[tuple[str, list[Change]]]) -> lis
     return changes
 
 
+# What each named convention takes out of the offer: the question it already answers.
+_ANSWERED = {"serial_comma": "serial-comma", "quote_punctuation": "punctuation", "numbers": "numbers"}
+
+
+def offer_for(settings: Settings) -> tuple[frozenset[str], frozenset[str]]:
+    """The tiers each library may ask about: stylefix's, then proofix's. Under the plain
+    voice none. Under the writer's own voice all of them, less those a named convention
+    has settled."""
+    if settings.voice != "own":
+        return frozenset(), frozenset()
+    settled = {_ANSWERED[k] for k in settings.conventions}
+    return frozenset({"serial-comma", "punctuation", "numbers"}) - settled, frozenset({"compounds", "commas"})
+
+
+def guide_overrides(settings: Settings) -> dict:
+    """The named conventions as stylefix's guide overrides. A convention the guide
+    already follows is dropped, so stylefix does not credit the note for the guide's rule."""
+    from stylefix.styleguides import get
+    guide, c = get(settings.guide), settings.conventions
+    wanted = {}
+    if "serial_comma" in c:
+        wanted["serial_comma"] = {"always": "require", "never": "omit"}[c["serial_comma"]]
+    if "quote_punctuation" in c:
+        wanted["quote_punctuation"] = c["quote_punctuation"]
+    if c.get("numbers") == "numerals":
+        wanted["spell_out_below"] = None
+    elif c.get("numbers") == "words" and guide.spell_out_below is None:
+        wanted["spell_out_below"] = 10         # "spell out one to nine", the common default
+    return {k: v for k, v in wanted.items() if v != getattr(guide, k)}
+
+
 def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: bool,
               parallel: int, lt: LanguageToolRunner | None) -> _Run:
     style_accept, proof_accept = user_accept()
@@ -619,10 +650,13 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
         # the other variety is not shown: both varieties are as the writer left them.
         # So are the outer quote marks and the order of dates (variety_conventions).
         style_skip |= VARIETY_TIERS
+    style_offer, proof_offer = offer_for(settings)
+    overrides = guide_overrides(settings)
     style_opts = style.Options(target=settings.target, style=settings.style,
                                accept=style_accept, parallel=parallel, skip=style_skip,
                                require_vale=False, replay_cache=replay,
-                               variety_conventions=settings.variety_conversion)
+                               variety_conventions=settings.variety_conversion,
+                               offer=style_offer, guide_overrides=overrides)
     middle, first = body, []
     stages: list[tuple[str, list[Change]]] = []
     if "style" in settings.only:
@@ -635,7 +669,7 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
         proof_opts = proof.Options(target=settings.target, accept=frozenset(proof_accept),
                                    style=settings.style or "none", parallel=parallel,
                                    skip=settings.skip & frozenset(PROOF_TIERS),
-                                   replay_cache=replay,
+                                   replay_cache=replay, offer=proof_offer,
                                    oxford_ize=False)      # uk means -ise in every guide
         server = lt.server(settings) if lt is not None else None
         try:

@@ -665,3 +665,19 @@ def test_capitals_is_a_proof_tier_on_by_default(tmp_path, capsys):
     base[-1] += ",capitals"
     assert main(base + ["--diff"]) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_plain_offers_nothing_and_own_offers_the_taste_tiers():
+    assert engine.offer_for(Settings()) == (frozenset(), frozenset())
+    assert engine.offer_for(Settings(voice="own", conventions={"serial_comma": "always"})) == (
+        frozenset({"punctuation", "numbers"}), frozenset({"compounds", "commas"}))
+
+
+def test_conventions_become_guide_overrides():
+    assert engine.guide_overrides(Settings(conventions={"serial_comma": "never", "numbers": "numerals"})) == {
+        "serial_comma": "omit", "spell_out_below": None}
+    assert engine.guide_overrides(Settings(style="none", conventions={"numbers": "words"})) == {"spell_out_below": 10}
+
+
+def test_a_convention_the_guide_already_has_is_not_an_override():
+    assert engine.guide_overrides(Settings(conventions={"serial_comma": "always", "numbers": "words"})) == {}
