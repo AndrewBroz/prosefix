@@ -31,6 +31,8 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.7.0** (2026-11-29) renames `quote_marks` to `characters` (`typographic`, `keyboard`), and `keyboard` writes dashes as typed too. The old name and flag still work. The plugin's Keyboard characters setting passes `--characters keyboard`. It also adds the `uk_spelling` convention (`ise`, `oxford`).
 
+**0.8.0** (2026-11-29) lets the style guide pick UK spelling when `uk_spelling` is unset: Oxford spelling for the Oxford guide, -ise for the rest. The plugin's UK spelling override gains "The style guide's rule". Alerts that cover particular words get `start` and `end`.
+
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
 `adjudicate.changes.ReviewItem` gains optional fields. Their defaults keep every existing caller working.
@@ -105,7 +107,7 @@ It writes nothing to the notes. It prints one JSON object per line, flushed as e
 - `changes` have offsets into the input, as in schema 1. They are the composed changes from input to `output`.
 - A change that lists `depends_on` supersedes the changes it names; those are listed but not applied. The changes no other change supersedes, applied to the input, give `output`.
 - **No empty changes** (0.3.3). No change has `before` equal to `after`. When later runs undo a change (a comma put in, then taken out), the empty change that would supersede it isn't listed, and neither is the change it undid.
-- `review` items with `options` are questions. Their `start` and `end` are offsets into **`output`**, and `key` is what `--decide` takes. Other review items have no `start`, `end`, `options` or `key`.
+- `review` items with `options` are questions, and `key` is what `--decide` takes. Other review items have no `options` or `key`. A review item's `start` and `end` are offsets into **`output`**. Questions have them when they can be placed. From 0.8.0 an alert has them too when it covers particular words, such as a misspelt word: the plugin marks those words and offers Add to dictionary.
 - **`output` is settled.** A second run on `output`, with the same settings and cache, reports `status: "unchanged"` and the same questions with the same keys.
 - `--json` (schema 1) gains the same additions: `input_sha256` per file, the question fields, and settled `output`.
 - `-` with `--stdin-filename PATH` works as today: one file line, then the summary.

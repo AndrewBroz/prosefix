@@ -21,6 +21,7 @@ from proofix import lt as proof_lt
 from proofix.commas import CommaCache
 from stylefix import api as style
 from stylefix.cli import BUILTIN_ACCEPT
+from stylefix.styleguides import get as get_guide
 
 from .jsonout import utf16_offsets
 from .settings import FRONT, PROOF_TIERS, STYLE_TIERS, Settings
@@ -623,8 +624,7 @@ def offer_for(settings: Settings) -> tuple[frozenset[str], frozenset[str]]:
 def guide_overrides(settings: Settings) -> dict:
     """The named conventions as stylefix's guide overrides. A convention the guide
     already follows is dropped, so stylefix does not credit the note for the guide's rule."""
-    from stylefix.styleguides import get
-    guide, c = get(settings.guide), settings.conventions
+    guide, c = get_guide(settings.guide), settings.conventions
     wanted = {}
     if "serial_comma" in c:
         wanted["serial_comma"] = {"always": "require", "never": "omit"}[c["serial_comma"]]
@@ -632,6 +632,8 @@ def guide_overrides(settings: Settings) -> dict:
         wanted["quote_punctuation"] = c["quote_punctuation"]
     if "characters" in c:
         wanted["characters"] = c["characters"]
+    if "uk_spelling" in c:
+        wanted["uk_spelling"] = c["uk_spelling"]
     if c.get("numbers") == "numerals":
         wanted["spell_out_below"] = None
     elif c.get("numbers") == "words" and guide.spell_out_below is None:
@@ -655,13 +657,14 @@ def _run_once(body: str, settings: Settings, endpoint, caches: Caches, replay: b
         style_skip |= VARIETY_TIERS
     style_offer, proof_offer = offer_for(settings)
     overrides = guide_overrides(settings)
-    # UK English uses -ise in every guide unless the note asks for Oxford spelling (realize, but analyse).
-    ize = settings.conventions.get("uk_spelling") == "oxford"
+    # The guide picks UK spelling: Oxford spelling (realize, but analyse) for Oxford, -ise for the
+    # rest, unless the note asks. stylefix reads it from the overrides; proofix needs to be told.
+    ize = overrides.get("uk_spelling", get_guide(settings.guide).uk_spelling) == "oxford"
     style_opts = style.Options(target=settings.target, style=settings.style,
                                accept=style_accept, parallel=parallel, skip=style_skip,
                                require_vale=False, replay_cache=replay,
                                variety_conventions=settings.variety_conversion,
-                               offer=style_offer, guide_overrides=overrides, oxford_ize=ize)
+                               offer=style_offer, guide_overrides=overrides)
     middle, first = body, []
     stages: list[tuple[str, list[Change]]] = []
     if "style" in settings.only:

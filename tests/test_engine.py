@@ -388,9 +388,12 @@ def test_proof_options_and_server_passed(monkeypatch):
     class Runner:
         def server(self, settings):
             return "SERVER"
-    s = Settings(target="uk")
+    s = Settings(target="uk")              # the Oxford guide: Oxford spelling
     engine.process("t.md", "Text.\n", s, None, engine.caches_for(s, "off"), replay=False, lt=Runner())
-    assert seen["options"].oxford_ize is False and seen["lt_server"] == "SERVER"
+    assert seen["options"].oxford_ize is True and seen["lt_server"] == "SERVER"
+    s = Settings(target="uk", style="guardian")
+    engine.process("t.md", "Text.\n", s, None, engine.caches_for(s, "off"), replay=False, lt=Runner())
+    assert seen["options"].oxford_ize is False
 
 
 def test_basics_is_a_proof_tier(tmp_path, capsys):
@@ -688,3 +691,10 @@ def test_keyboard_characters_override_the_guide_and_answer_no_question():
     assert engine.guide_overrides(s) == {"characters": "keyboard"}
     assert engine.offer_for(s)[0] == frozenset({"serial-comma", "punctuation", "numbers"})
     assert engine.guide_overrides(Settings(conventions={"characters": "typographic"})) == {}
+
+
+def test_uk_spelling_is_a_guide_override_only_where_the_guide_differs():
+    assert engine.guide_overrides(Settings(target="uk", conventions={"uk_spelling": "ise"})) == {"uk_spelling": "ise"}
+    assert engine.guide_overrides(Settings(target="uk", conventions={"uk_spelling": "oxford"})) == {}
+    assert engine.guide_overrides(Settings(target="uk", style="guardian", conventions={"uk_spelling": "oxford"})) == {
+        "uk_spelling": "oxford"}
