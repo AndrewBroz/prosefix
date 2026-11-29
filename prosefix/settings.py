@@ -25,7 +25,7 @@ FRONT = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---\r?\n", re.S)
 VOICES = ("plain", "own")
 # The named conventions: each overrides the style guide's rule for one matter of taste.
 CONVENTIONS = {"serial_comma": ("always", "never"), "quote_punctuation": ("inside", "logical"),
-               "numbers": ("words", "numerals")}
+               "numbers": ("words", "numerals"), "quote_marks": ("curly", "straight")}
 _CHOICES = {"target": ("us", "uk"), "voice": VOICES, **CONVENTIONS}
 _LISTS = {"only": PASSES, "skip": TIERS, "exclude": None, "accept": None}
 _NOTE_KEYS = ("target", "style", "only", "skip", "voice", *CONVENTIONS)

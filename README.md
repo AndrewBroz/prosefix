@@ -182,8 +182,11 @@ A named convention settles one matter for good. It overrides the style guide's r
 | `serial_comma` | `always`, `never` | `--serial-comma` |
 | `quote_punctuation` | `inside`, `logical` | `--quote-punctuation` |
 | `numbers` | `words`, `numerals` | `--numbers` |
+| `quote_marks` | `curly`, `straight` | `--quote-marks` |
 
 `numbers = "words"` spells out numbers below the guide's threshold (below 10 when the guide has none). `numerals` leaves numerals as written. Nothing turns words into numerals. New in 0.5.0.
+
+`quote_marks = "straight"` writes every quote and apostrophe straight, for a note whose presentation layer curls them. The variety's primary quotes still apply: single for UK, double for US. The default is `curly`. New in 0.6.0.
 
 ## JSON
 

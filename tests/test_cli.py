@@ -871,3 +871,12 @@ def test_json_settings_name_the_guide(tmp_path, capsys):
     main([str(p), "--json", "--llm", "none", "--no-cache"])
     s = json.loads(capsys.readouterr().out)["files"][0]["settings"]
     assert (s["guide"], s["style_source"]) == ("chicago", "default")
+
+
+def test_straight_quote_marks_from_front_matter(tmp_path, capsys):
+    (tmp_path / "prosefix.toml").write_text("")
+    note = tmp_path / "n.md"
+    note.write_text("---\nprosefix: {quote_marks: straight}\n---\n"
+                    "He said “it works” and it's fine.\n")
+    assert main(["--llm", "none", "--only", "style", "--target", "us", str(note)]) == 0
+    assert note.read_text().endswith('He said "it works" and it\'s fine.\n')

@@ -293,7 +293,8 @@ def test_a_folder_accept_file_may_not_leave_the_project(tmp_path):
 
 @pytest.mark.parametrize("key, good", [("voice", "plain, own"), ("serial_comma", "always, never"),
                                        ("quote_punctuation", "inside, logical"),
-                                       ("numbers", "words, numerals")])
+                                       ("numbers", "words, numerals"),
+                                       ("quote_marks", "curly, straight")])
 @pytest.mark.parametrize("where", ["front matter", "file"])
 def test_an_unknown_voice_or_convention_is_an_error(tmp_path, where, key, good):
     message = rf"{key} has unknown value 'nope' \(known: {good}\)"
