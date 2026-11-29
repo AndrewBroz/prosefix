@@ -27,6 +27,8 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.5.0** (2026-11-28) adds `prosefix --settings --json` and the `guide` and `style_source` settings. It also adds voice and named conventions, and it changes how settings files combine. Each is marked "0.5.0" below.
 
+**0.6.0** (2026-11-29) adds the `quote_marks` convention and its `--quote-marks` flag. The plugin's Straight quotes setting passes `--quote-marks straight`.
+
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
 `adjudicate.changes.ReviewItem` gains optional fields. Their defaults keep every existing caller working.

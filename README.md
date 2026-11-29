@@ -234,6 +234,15 @@ Known limits: an answer to a proofix compound question applies to every occurren
 
 `--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the configured endpoint's uses its key, timeout and thinking switch, so a change of model keeps them. The configured endpoint is the one a plain run uses: from prosefix's config file, adjudicate's (`~/.config/adjudicate/config.toml`) or the `PROSEFIX_LLM_*` and `ADJUDICATE_LLM_*` variables. `--setup` writes a key that came from a variable as `api_key_env` naming it, never as its value. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
 
+## Release notes: 0.6.0
+
+- `quote_marks` is a new convention. `straight` writes every quote and apostrophe straight, for a note whose presentation layer curls them; see [Voice and conventions](#voice-and-conventions).
+- Pandoc citation keys (`[@key]`, `@key`), footnote labels (`[^note]`) and emphasised text mostly in another language (`*Teor. Veroyatnost. i Primenen.*`) are never changed or flagged.
+- A variety spelling in a name or title is asked about rather than changed: inside emphasis, or after an abbreviation (`Ann. Math. Stat.`). The question tells the model that a name keeps its spelling, so "Center for AI Safety" stays.
+- The comma check takes each list item on its own and skips bibliographic entries, so reference lines no longer get comma-splice notes.
+- A cached model decision is asked again when the instructions behind it change. After upgrading, each earlier decision is asked once more.
+- "your going to love it" and similar confusables that LanguageTool flags now get the confusables question, and are fixed.
+
 ## Release notes: 0.5.0
 
 - Voice and the conventions are new; see [Voice and conventions](#voice-and-conventions).

@@ -1,13 +1,13 @@
 [project]
 name = "prosefix"
-version = "0.5.0"
+version = "0.6.0"
 description = "Fix spelling, style, typos and punctuation in Markdown files, in place."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Andrew Brož" }]
-dependencies = ["adjudicate>=0.3.9,<0.4", "stylefix>=0.11.0,<0.12", "proofix>=0.10.0,<0.11", "pyyaml>=6"]
+dependencies = ["adjudicate>=0.3.10,<0.4", "stylefix>=0.12.0,<0.13", "proofix>=0.11.0,<0.12", "pyyaml>=6"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
