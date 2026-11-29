@@ -189,7 +189,7 @@ A named convention settles one matter for good. It overrides the style guide's r
 
 `characters = "keyboard"` writes quotes, apostrophes and dashes as typed on a keyboard, for a note whose presentation layer converts them (Pandoc, kramdown, Hugo). Quotes and apostrophes are straight, an en dash is `--` and an em dash is `---`. The variety's primary quotes and the guide's dash still apply: single quotes and a spaced `--` for Oxford, double quotes and an unspaced `---` for Chicago. The default is `typographic`. New in 0.7.0; 0.6.0 called it `quote_marks` (`curly`, `straight`), and that name and `--quote-marks` still work.
 
-`uk_spelling = "oxford"` uses Oxford spelling in UK English: -ize where the ending comes from the Greek suffix (realize, organization), but -yse (analyse, paralyse) and the words whose -ise isn't that suffix (advertise, exercise, surprise, supervise). The words come from VarCon's list of Oxford spellings, not from a rule on endings. The default, `ise`, writes realise and organisation, whatever the guide. It has no effect on US English. New in 0.7.0.
+`uk_spelling = "oxford"` uses Oxford spelling in UK English: -ize where the ending comes from the Greek suffix (realize, organization), but -yse (analyse, paralyse) and the words whose -ise isn't that suffix (advertise, exercise, surprise, supervise). The words come from VarCon's list of Oxford spellings, not from a rule on endings. Without it the style guide decides: Oxford, the UK default, uses Oxford spelling, and every other guide `ise`, which writes realise and organisation. Set `uk_spelling` to override the guide. It has no effect on US English. New in 0.7.0.
 
 ## JSON
 
@@ -197,9 +197,10 @@ A named convention settles one matter for good. It overrides the style guide's r
 
 **Settled output.** prosefix runs again on its own output until a run changes nothing. So `output` is settled: a run on it reports `unchanged`, with the same questions and keys. The review items come from that last run. This happens in every mode, so an in-place write gives the same text as `output`.
 
+**Review items.** Each has `pass`, `line`, `kind`, `check` and `message`. It has `start` and `end` when it covers particular words, such as a misspelt word LanguageTool flags: UTF-16 offsets into `output`, not into the input. They are left out when the item covers no particular words, or the words can't be placed in `output`.
+
 **Questions.** A review item with `options` is a question. Only a question has these fields:
 
-- `start` and `end`: UTF-16 offsets into `output`, not into the input, left out when they cannot be placed there;
 - `options`: the replacements on offer (keeping the text as written is always possible, and never listed);
 - `suggestion`: the model's pick even when it was too unsure to apply it, or null;
 - `message`: the question in plain words, such as `Keep 'monday', or change it to 'Monday' or 'today'?`;
@@ -236,6 +237,11 @@ Known limits: an answer to a proofix compound question applies to every occurren
 - `prosefix --setup --url URL [--model NAME] [--thinking-switch] --json`: tests the endpoint and, only if the test passes, writes `~/.config/prosefix/config.toml` with mode 0600. It gives `ok`, `written`, `url`, `model` and `error`, and exits 1 when nothing was written.
 
 `--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the configured endpoint's uses its key, timeout and thinking switch, so a change of model keeps them. The configured endpoint is the one a plain run uses: from prosefix's config file, adjudicate's (`~/.config/adjudicate/config.toml`) or the `PROSEFIX_LLM_*` and `ADJUDICATE_LLM_*` variables. `--setup` writes a key that came from a variable as `api_key_env` naming it, never as its value. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
+
+## Release notes: 0.8.0
+
+- The style guide picks UK spelling. Oxford, the UK default, now uses Oxford spelling (realize, but analyse); Guardian and the others use -ise. `uk_spelling` overrides the guide either way. A UK note under the Oxford guide without `uk_spelling` gets -ize spellings where it got -ise before; set `uk_spelling = "ise"` to keep them.
+- A review item that covers particular words, such as LanguageTool's misspelt word, has `start` and `end` in `--json`. Before, only questions had them.
 
 ## Release notes: 0.7.0
 

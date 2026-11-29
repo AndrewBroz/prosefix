@@ -55,18 +55,16 @@ _FAILED = MODEL_ERROR + ":"
 
 
 def _review_item(i, output: str, m: list[int]) -> dict:
-    """A review item with options is a question: it also gets its span in output
-    (m maps output's code points to UTF-16), its options, its explanation when it
-    has one, and its cache key. Its message asks the question. Its reason gives no
-    error's details: model_error reports those once."""
+    """A review item gets its span in output when it has one (m maps output's code
+    points to UTF-16). One with options is a question: it also gets its options, its
+    explanation when it has one, and its cache key. Its message asks the question. Its
+    reason gives no error's details: model_error reports those once."""
     out = {"pass": i.pass_, "line": i.line, "kind": i.kind, "check": i.check, "message": i.message}
-    if not i.options:
-        return out
-    word = None
     if i.start is not None:
         out["start"], out["end"] = m[i.start], m[i.end]
-        word = output[i.start:i.end]
-    out["message"] = question(word, i.options)
+    if not i.options:
+        return out
+    out["message"] = question(None if i.start is None else output[i.start:i.end], i.options)
     out.update(options=list(i.options), suggestion=i.suggestion,
                confidence=None if i.confidence is None else round(i.confidence, 3),
                reason=MODEL_ERROR if i.reason.startswith(_FAILED) else i.reason)

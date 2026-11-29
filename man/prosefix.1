@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.7.0" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.8.0" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -600,9 +600,10 @@ still work.
 .B uk_spelling oxford
 uses Oxford spelling in UK English: \-ize where the ending is the Greek
 suffix (realize, organization), but analyse, advertise and exercise, from
-VarCon's list of Oxford spellings. The default,
-.BR ise ,
-writes realise and organisation.
+VarCon's list of Oxford spellings.
+.B uk_spelling ise
+writes realise and organisation. Without either, the style guide decides:
+oxford, the UK default, uses Oxford spelling, and every other guide \-ise.
 .PP
 Set them in front matter, in a settings file or with the flags above. A flag
 beats front matter, which beats the settings files. The questions have the
@@ -711,7 +712,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.7.0",
+{"schema": 1, "prosefix": "0.8.0",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",

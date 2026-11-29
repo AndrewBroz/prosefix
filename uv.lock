@@ -54,7 +54,7 @@ wheels = [
 
 [[package]]
 name = "proofix"
-version = "0.11.0"
+version = "0.11.1"
 source = { editable = "../proofix" }
 dependencies = [
     { name = "adjudicate" },
@@ -68,7 +68,7 @@ dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "prosefix"
-version = "0.7.0"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "adjudicate" },
@@ -184,7 +184,7 @@ wheels = [
 
 [[package]]
 name = "stylefix"
-version = "0.13.0"
+version = "0.14.0"
 source = { editable = "../stylefix" }
 dependencies = [
     { name = "adjudicate" },

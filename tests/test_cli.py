@@ -513,6 +513,20 @@ def test_only_typos_missing_gets_its_own_line(note, monkeypatch, capsys):
     assert "most fixes need Vale and LanguageTool" not in err
 
 
+def test_json_alert_spans_its_word_in_output(tmp_path, capsys):
+    # LanguageTool's spelling alert names one word: its span lets a plugin mark that word
+    # and add it to the dictionary. The dash changes before it shift it in output.
+    p = tmp_path / "n.md"
+    p.write_text("The color -- I said -- was nice. I had had Stratonovich enough.\n")
+    assert main([str(p), "--json", "--target", "us", "--llm", "none"]) == 0
+    [f] = json.loads(capsys.readouterr().out)["files"]
+    alerts = [i for i in f["review"] if i["kind"] == "alert" and "Stratonovich" in i["message"]]
+    if not alerts:
+        pytest.skip("LanguageTool isn't installed")
+    units = f["output"].encode("utf-16-le")
+    assert units[2 * alerts[0]["start"]:2 * alerts[0]["end"]].decode("utf-16-le") == "Stratonovich"
+
+
 def test_review_items_sorted_by_line(monkeypatch):
     from adjudicate import ReviewItem
     from prosefix import engine
@@ -665,7 +679,7 @@ def test_json_question_offsets_point_into_output(tmp_path, capsys):
     assert len(q["key"]) == 24 and int(q["key"], 16) >= 0
     assert list(q)[:5] == ["pass", "line", "kind", "check", "message"]
     assert q["explain"] and list(q)[-3:] == ["reason", "explain", "key"]
-    assert all("key" not in i and "start" not in i for i in f["review"] if "options" not in i)
+    assert all("key" not in i for i in f["review"] if "options" not in i)
 
     p.write_text(f["output"])
     main([str(p), "--json", "--target", "uk", "--llm", "cached"])
@@ -901,15 +915,22 @@ def test_straight_quote_marks_from_front_matter(tmp_path, capsys):
     assert note.read_text().endswith('He said "it works" and it\'s fine.\n')
 
 
+OXFORD = "We will organize and realize it, analyse it and advertise it.\n"
+ISE = "We will organise and realise it, analyse it and advertise it.\n"
+
+
 @needs_vale    # stylefix's word list catches realise and analyze; Vale's rules catch advertize
-def test_uk_spelling_oxford_keeps_oxford_spelling(tmp_path):
+@pytest.mark.parametrize("flags, expected", [
+    ([], OXFORD),                                    # the Oxford guide, the UK default, uses Oxford spelling
+    (["--style", "guardian"], ISE),
+    (["--uk-spelling", "ise"], ISE),
+    (["--style", "guardian", "--uk-spelling", "oxford"], OXFORD),
+])
+def test_uk_spelling_is_the_guides_unless_the_note_sets_it(tmp_path, flags, expected):
     # Oxford spelling is a word list, not a swap of endings: -ize where the suffix is
     # Greek, but analyse and advertise keep their s.
     (tmp_path / "prosefix.toml").write_text("")
     note = tmp_path / "n.md"
     note.write_text("We will organize and realise it, analyze it and advertize it.\n")
-    assert main(["--llm", "none", "--only", "style", "--target", "uk", "--uk-spelling", "oxford", str(note)]) == 0
-    assert note.read_text() == "We will organize and realize it, analyse it and advertise it.\n"
-    note.write_text("We will organize and realise it, analyze it and advertize it.\n")
-    assert main(["--llm", "none", "--only", "style", "--target", "uk", str(note)]) == 0
-    assert note.read_text() == "We will organise and realise it, analyse it and advertise it.\n"
+    assert main(["--llm", "none", "--only", "style", "--target", "uk", *flags, str(note)]) == 0
+    assert note.read_text() == expected
