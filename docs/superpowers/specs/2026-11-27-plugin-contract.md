@@ -33,6 +33,8 @@ The prosefix release that ships all of this is **0.3.0**. The plugin requires `p
 
 **0.8.0** (2026-11-29) lets the style guide pick UK spelling when `uk_spelling` is unset: Oxford spelling for the Oxford guide, -ise for the rest. The plugin's UK spelling override gains "The style guide's rule". Alerts that cover particular words get `start` and `end`.
 
+**0.8.1** (2026-12-02) treats SIGTERM, which the plugin sends to cancel a run, as Ctrl-C: the LanguageTool server is stopped, decisions are saved, and prosefix exits 130. The server also stops by itself if prosefix is killed outright.
+
 ## 1. Library interface (stream 1 produces, stream 2 consumes)
 
 `adjudicate.changes.ReviewItem` gains optional fields. Their defaults keep every existing caller working.

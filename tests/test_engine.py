@@ -272,7 +272,9 @@ def test_server_stopped_on_ctrl_c(tmp_path, monkeypatch, capsys):
 
 
 @needs_server
-def test_real_sigint_exits_130_without_traceback(tmp_path):
+@pytest.mark.parametrize("signum", ["SIGINT", "SIGTERM"])
+def test_real_signal_exits_130_and_stops_the_server(tmp_path, signum):
+    """Ctrl-C, or SIGTERM as the Obsidian plugin sends to cancel a run."""
     import signal
     import subprocess
     import sys
@@ -292,7 +294,7 @@ def test_real_sigint_exits_130_without_traceback(tmp_path):
         time.sleep(0.05)
     assert child, "no server started"
     time.sleep(1)
-    proc.send_signal(signal.SIGINT)
+    proc.send_signal(getattr(signal, signum))
     out, err = proc.communicate(timeout=60)
     assert proc.returncode == 130, err
     assert "Traceback" not in err and err.endswith("prosefix: interrupted\n")

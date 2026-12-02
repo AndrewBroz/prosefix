@@ -1,5 +1,5 @@
 '\" t
-.TH PROSEFIX 1 "November 2026" "prosefix 0.8.0" "User Commands"
+.TH PROSEFIX 1 "November 2026" "prosefix 0.8.1" "User Commands"
 .SH NAME
 prosefix \- fix spelling, style, typos and punctuation in Markdown files, in place
 .SH SYNOPSIS
@@ -712,7 +712,7 @@ prints one UTF\-8 document:
 .PP
 .RS
 .nf
-{"schema": 1, "prosefix": "0.8.0",
+{"schema": 1, "prosefix": "0.8.1",
  "endpoint": {"url", "model", "source"} or null,
  "skipped": [{"what", "why", "fix"}],
  "files": [{"path", "status", "reason", "settings", "input_sha256",
@@ -1270,7 +1270,7 @@ on disk while prosefix ran (it is left alone), or a
 failure. This wins over 1.
 .TP
 .B 130
-Interrupted (Ctrl\-C). prosefix stops the LanguageTool server, saves the
+Interrupted (Ctrl\-C or SIGTERM). prosefix stops the LanguageTool server, saves the
 decisions already made, prints
 .I prosefix: interrupted
 and exits; files not yet written are left as they were.

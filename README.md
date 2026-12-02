@@ -100,7 +100,7 @@ Directory walks take `*.md` and `*.markdown`, skipping `.git`, `.obsidian`, `nod
 
 Writes are atomic, keep the file's mode, and follow symlinks to their target; read-only files are reported and left alone.
 
-With LanguageTool installed, prosefix starts one local LanguageTool server for the run (on 127.0.0.1 only), shares it between files and stops it when the run ends, including on errors and Ctrl-C. If it cannot start, or stops answering mid-run, prosefix says so in one line and uses the command line for the rest of the run. Ctrl-C stops it, saves the decisions already made, prints `prosefix: interrupted` and exits 130.
+With LanguageTool installed, prosefix starts one local LanguageTool server for the run (on 127.0.0.1 only), shares it between files and stops it when the run ends, including on errors, Ctrl-C and SIGTERM. If prosefix is killed outright, the server stops by itself. If it cannot start, or stops answering mid-run, prosefix says so in one line and uses the command line for the rest of the run. Ctrl-C or SIGTERM stops it, saves the decisions already made, prints `prosefix: interrupted` and exits 130.
 
 ## Obsidian
 
@@ -237,6 +237,11 @@ Known limits: an answer to a proofix compound question applies to every occurren
 - `prosefix --setup --url URL [--model NAME] [--thinking-switch] --json`: tests the endpoint and, only if the test passes, writes `~/.config/prosefix/config.toml` with mode 0600. It gives `ok`, `written`, `url`, `model` and `error`, and exits 1 when nothing was written.
 
 `--key-stdin` reads the API key from the first line of stdin; prosefix never prints it. It works only with `--check-endpoint --json` and `--setup --url … --json`, and `--thinking-switch` only with `--setup --url`; prosefix refuses them elsewhere, with exit status 2. Without `--key-stdin`, a `--url` equal to the configured endpoint's uses its key, timeout and thinking switch, so a change of model keeps them. The configured endpoint is the one a plain run uses: from prosefix's config file, adjudicate's (`~/.config/adjudicate/config.toml`) or the `PROSEFIX_LLM_*` and `ADJUDICATE_LLM_*` variables. `--setup` writes a key that came from a variable as `api_key_env` naming it, never as its value. Another URL gets no key. The details are in the man page (`man prosefix`, or `man/prosefix.1` in the source).
+
+## Release notes: 0.8.1
+
+- SIGTERM stops a run as Ctrl-C does: the LanguageTool server is stopped and the decisions already made are saved. The Obsidian plugin sends SIGTERM to cancel a run, and before this each cancelled run left a LanguageTool server running.
+- The LanguageTool server also stops by itself when prosefix is killed outright (proofix 0.11.2).
 
 ## Release notes: 0.8.0
 
